@@ -1,0 +1,32 @@
+diff --git a/src/vs/sessions/contrib/providers/localChatSessions/browser/localChatSessions.contribution.ts b/src/vs/sessions/contrib/providers/localChatSessions/browser/localChatSessions.contribution.ts
+index 54145042..42564f36 100644
+--- a/src/vs/sessions/contrib/providers/localChatSessions/browser/localChatSessions.contribution.ts
++++ b/src/vs/sessions/contrib/providers/localChatSessions/browser/localChatSessions.contribution.ts
+@@ -6,7 +6,8 @@
+ import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
+ import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
+ import { Disposable, IDisposable } from '../../../../../base/common/lifecycle.js';
+-import { LocalChatSessionsProvider, LOCAL_SESSION_ENABLED_SETTING } from './localChatSessionsProvider.js';
++import { LOCAL_SESSION_ENABLED_SETTING } from './localChatSessionsProvider.js';
++import { CovexcodeSessionsProvider } from '../../covexcode/browser/covexcodeSessionsProvider.js';
+ import { ISessionsProvidersService } from '../../../../services/sessions/browser/sessionsProvidersService.js';
+ import { Registry } from '../../../../../platform/registry/common/platform.js';
+ import { IConfigurationRegistry, Extensions as ConfigurationExtensions } from '../../../../../platform/configuration/common/configurationRegistry.js';
+@@ -28,7 +29,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
+ 			default: true,
+ 			tags: ['experimental'],
+ 			experiment: { mode: 'startup' },
+-			description: localize('sessions.chat.localAgent.enabled', "Enable Local VS Code chat sessions in the Agents Window. Reload the window for changes to take effect."),
++			description: localize('sessions.chat.localAgent.enabled', "Enable Covexcode sessions in the Agents Window. Reload the window for changes to take effect."),
+ 		},
+ 	},
+ });
+@@ -49,7 +50,7 @@ class LocalSessionsProviderContribution extends Disposable implements IWorkbench
+ 			return;
+ 		}
+ 
+-		const provider = this._register(instantiationService.createInstance(LocalChatSessionsProvider));
++		const provider = this._register(instantiationService.createInstance(CovexcodeSessionsProvider));
+ 		this._register(sessionsProvidersService.registerProvider(provider));
+ 	}
+ }
