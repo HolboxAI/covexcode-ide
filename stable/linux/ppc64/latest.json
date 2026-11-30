@@ -1,9 +1,9 @@
 {
-  "url": "https://github.com/HolboxAI/covexcode-ide/releases/download/1.126.3.510/Covexcode-linux-ppc64le-1.126.3.510.tar.gz",
-  "name": "1.126.3.510",
-  "version": "f0641f74341a4b7cd9574ecd8d1ecf53fca58fc6",
-  "productVersion": "1.126.3.510",
-  "hash": "e781ad70bbab679bc645fedc29c960d24f7b627f",
-  "timestamp": "1795685761280",
-  "sha256hash": "4106efeb6a7ac37f9dad4ea731d9eedb856b3797d3bf8284d9e8327cbf4e315a"
+  "url": "https://github.com/HolboxAI/covexcode-ide/releases/download/1.126.3.512/Covexcode-linux-ppc64le-1.126.3.512.tar.gz",
+  "name": "1.126.3.512",
+  "version": "e02e0f7f11753c995c7a9df9ae9f2bbe704c400e",
+  "productVersion": "1.126.3.512",
+  "hash": "c1d4d045518f46c4ad7f88b7753d54b61af31230",
+  "timestamp": "1796042267610",
+  "sha256hash": "fac86b1a3017e95eba18dbfcce5834e384c13ab1ac25fd927e9dfdf13ceb3411"
 }
