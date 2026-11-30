@@ -23,7 +23,8 @@
     }
   },
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onView:covexcode.manager.view"
   ],
   "main": "./out/extension",
   "extensionKind": [
@@ -232,14 +233,83 @@
         "command": "covexcode.review.getState",
         "title": "Review Changes: Get Pending State",
         "category": "covexcode"
+      },
+      {
+        "command": "covexcode.manager.refresh",
+        "title": "Manager: Refresh",
+        "category": "covexcode",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "covexcode.manager.showReport",
+        "title": "Manager: Show Teammate Report",
+        "category": "covexcode",
+        "icon": "$(output)"
+      },
+      {
+        "command": "covexcode.manager.stopTeammate",
+        "title": "Manager: Stop Teammate",
+        "category": "covexcode",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "covexcode.manager.retryTeammate",
+        "title": "Manager: Retry Teammate",
+        "category": "covexcode",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "covexcode.manager.teammateActions",
+        "title": "Manager: Teammate Actions",
+        "category": "covexcode"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "covexcode.manager",
+          "title": "Covexcode",
+          "icon": "media/manager.svg"
+        }
+      ]
+    },
+    "views": {
+      "covexcode.manager": [
+        {
+          "id": "covexcode.manager.view",
+          "name": "Manager",
+          "type": "tree"
+        }
+      ]
+    },
     "menus": {
       "view/title": [
         {
           "command": "covexcode.chat.copyAll",
           "when": "view == 'workbench.panel.chat.view'",
           "group": "navigation@1"
+        },
+        {
+          "command": "covexcode.manager.refresh",
+          "when": "view == covexcode.manager.view",
+          "group": "navigation@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "covexcode.manager.showReport",
+          "when": "view == covexcode.manager.view && (viewItem == teammate-running || viewItem == teammate-finished || viewItem == teammate-interrupted)",
+          "group": "teammate@1"
+        },
+        {
+          "command": "covexcode.manager.stopTeammate",
+          "when": "view == covexcode.manager.view && viewItem == teammate-running",
+          "group": "teammate@2"
+        },
+        {
+          "command": "covexcode.manager.retryTeammate",
+          "when": "view == covexcode.manager.view && (viewItem == teammate-finished || viewItem == teammate-stopped || viewItem == teammate-interrupted)",
+          "group": "teammate@2"
         }
       ]
     },
