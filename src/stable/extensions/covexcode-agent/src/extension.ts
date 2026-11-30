@@ -64,6 +64,7 @@ import {
 	type LspLocation,
 } from './lspDiagnostics';
 import { AgentActivityTracker, type AgentActivityEvent } from './agentActivity';
+import { registerManagerView } from './managerView';
 import { CdpClient } from './cdpClient';
 import { serializeAxTree, AxNode } from './axTree';
 import { agentLaunchCandidates, bundledAgentPath, type AgentCandidate } from './agent/launch';
@@ -616,6 +617,16 @@ export function activate(context: vscode.ExtensionContext): void {
 			void manageTeammates();
 		}),
 	);
+	// The sidebar Manager surfaces the same registries `/agents`, `/teammates`
+	// and `/tasks` read, but browsable and actionable. It reuses this
+	// extension's ACP connection rather than spawning a second agent process,
+	// so it stays empty with a hint until the first turn connects.
+	const manager = registerManagerView(context, {
+		getClient: () => client,
+		getCwd: () => currentWorkspace().cwd,
+		getCapabilities: () => agentMultiAgent,
+		getTracker: () => agentActivity,
+	});
 	const refreshAgentBadge = (): void => {
 		const running = agentActivity.runningCount();
 		if (running === 0) {
@@ -644,6 +655,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			}
 		}
 		refreshAgentBadge();
+		manager.refresh();
 	};
 	const onAgentUpdate = (notification: SessionNotification): void => {
 		// One process can own one session at a time in this extension; events
@@ -960,6 +972,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		sessionModel = undefined;
 		agentImagesSupported = false;
 		agentMultiAgent = multiAgentCapabilities(undefined);
+		manager.refresh();
 		sessionUsage.reset();
 		updateUsageIndicator();
 		pendingHistoryReplay = true;
@@ -1244,6 +1257,7 @@ export function activate(context: vscode.ExtensionContext): void {
 				const initResult = await acp.initialize();
 				agentImagesSupported = agentSupportsImages(initResult);
 				agentMultiAgent = multiAgentCapabilities(initResult);
+				manager.refresh();
 				const mcpLoaded = loadMcpConfig({
 					readFile: (file) => {
 						try {
