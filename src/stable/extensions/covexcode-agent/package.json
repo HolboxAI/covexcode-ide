@@ -293,6 +293,12 @@
         "title": "Platform: Copy Artifact ID",
         "category": "covexcode",
         "icon": "$(symbol-key)"
+      },
+      {
+        "command": "covexcode.platform.actions",
+        "title": "Platform: Actions…",
+        "category": "covexcode",
+        "icon": "$(ellipsis)"
       }
     ],
     "viewsContainers": {
@@ -334,6 +340,11 @@
           "command": "covexcode.platform.refresh",
           "when": "view == covexcode.platform.view",
           "group": "navigation@1"
+        },
+        {
+          "command": "covexcode.platform.actions",
+          "when": "view == covexcode.platform.view",
+          "group": "navigation@2"
         }
       ],
       "view/item/context": [

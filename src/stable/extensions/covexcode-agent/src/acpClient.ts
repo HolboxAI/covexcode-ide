@@ -37,6 +37,7 @@ export interface AgentCapabilities {
 		mailbox?: boolean;
 		mergeAgent?: boolean;
 		lsp?: boolean;
+		platformActions?: boolean;
 	};
 }
 
@@ -114,6 +115,8 @@ export interface MultiAgentCapabilities {
 	mergeAgent: boolean;
 	/** The agent's `lsp` tool exists (1.14.0+); gates the diagnostics links. */
 	lsp: boolean;
+	/** `platform/invoke` exists; gates the panel's deploy/publish/db/auth actions. */
+	platformActions: boolean;
 }
 
 /**
@@ -131,6 +134,7 @@ export function multiAgentCapabilities(result: InitializeResult | undefined): Mu
 		mailbox: capabilities?.mailbox === true,
 		mergeAgent: capabilities?.mergeAgent === true,
 		lsp: capabilities?.lsp === true,
+		platformActions: capabilities?.platformActions === true,
 	};
 }
 
@@ -765,6 +769,27 @@ export class AcpClient extends EventEmitter {
 	async listAgents(cwd: string): Promise<AgentDefinitionView[]> {
 		const result = (await this.request('session/agents', { cwd })) as { agents?: AgentDefinitionView[] };
 		return result.agents ?? [];
+	}
+
+	/**
+	 * Run one allowlisted platform tool in the agent process. The agent keeps
+	 * the control-plane tokens; the caller only sees the tool outcome. Gated on
+	 * `multiAgentCapabilities().platformActions`.
+	 *
+	 * A deploy can take minutes — the CLI dispatches it off its read loop, so
+	 * this request simply resolves when the tool finishes.
+	 */
+	async invokePlatformTool(
+		cwd: string,
+		tool: string,
+		args: Record<string, unknown>,
+	): Promise<{ display: string; content: string }> {
+		const result = (await this.request('platform/invoke', {
+			cwd,
+			tool,
+			arguments: args,
+		})) as { display?: string; content?: string };
+		return { display: result?.display ?? '', content: result?.content ?? '' };
 	}
 
 	dispose(): void {

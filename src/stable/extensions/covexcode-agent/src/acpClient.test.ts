@@ -41,7 +41,7 @@ test('probeBinaryExists() resolves false, not rejects, for a genuinely missing b
 	assert.equal(ok, false);
 });
 
-test('multiAgentCapabilities() fails closed and reads the lsp flag', () => {
+test('multiAgentCapabilities() fails closed and reads the lsp and platform flags', () => {
 	assert.deepEqual(multiAgentCapabilities(undefined), {
 		subagents: false,
 		teammates: false,
@@ -49,10 +49,11 @@ test('multiAgentCapabilities() fails closed and reads the lsp flag', () => {
 		mailbox: false,
 		mergeAgent: false,
 		lsp: false,
+		platformActions: false,
 	});
 	const result = {
 		agentCapabilities: {
-			covexcode: { subagents: true, lsp: true },
+			covexcode: { subagents: true, lsp: true, platformActions: true },
 		},
 	} as unknown as InitializeResult;
 	assert.deepEqual(multiAgentCapabilities(result), {
@@ -62,6 +63,7 @@ test('multiAgentCapabilities() fails closed and reads the lsp flag', () => {
 		mailbox: false,
 		mergeAgent: false,
 		lsp: true,
+		platformActions: true,
 	});
 });
 

@@ -5,6 +5,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import type { AcpClient, MultiAgentCapabilities } from './acpClient';
 import { currentAgentStateDir } from './agent/stateDir';
 import {
 	buildPlatformSections,
@@ -24,8 +25,14 @@ export interface PlatformViewHandle {
 	refresh: () => void;
 }
 
-export function registerPlatformView(context: vscode.ExtensionContext): PlatformViewHandle {
-	const provider = new PlatformTreeProvider();
+export interface PlatformViewDeps {
+	getClient: () => AcpClient | undefined;
+	getCwd: () => string | undefined;
+	getCapabilities: () => MultiAgentCapabilities;
+}
+
+export function registerPlatformView(context: vscode.ExtensionContext, deps: PlatformViewDeps): PlatformViewHandle {
+	const provider = new PlatformTreeProvider(deps);
 	const view = vscode.window.createTreeView(PLATFORM_VIEW_ID, {
 		treeDataProvider: provider,
 		showCollapseAll: true,
@@ -64,6 +71,7 @@ export function registerPlatformView(context: vscode.ExtensionContext): Platform
 		vscode.commands.registerCommand('covexcode.platform.copyUrl', (node?: PlatformNode) => copyUrl(node)),
 		vscode.commands.registerCommand('covexcode.platform.revealPath', (node?: PlatformNode) => revealPath(node)),
 		vscode.commands.registerCommand('covexcode.platform.copyArtifactId', (node?: PlatformNode) => copyArtifactId(node)),
+		vscode.commands.registerCommand('covexcode.platform.actions', () => provider.showActions()),
 	);
 
 	provider.refresh();
@@ -80,6 +88,8 @@ class PlatformTreeProvider implements vscode.TreeDataProvider<PlatformNode> {
 	private roots: PlatformNode[] = [];
 	private loading = false;
 	private disposed = false;
+
+	constructor(private readonly deps: PlatformViewDeps) {}
 
 	dispose(): void {
 		this.disposed = true;
@@ -162,6 +172,123 @@ class PlatformTreeProvider implements vscode.TreeDataProvider<PlatformNode> {
 			this.changed.fire(undefined);
 		} finally {
 			this.loading = false;
+		}
+	}
+
+	async showActions(): Promise<void> {
+		const client = this.deps.getClient();
+		const cwd = this.deps.getCwd();
+		if (!client || !cwd) {
+			void vscode.window.showInformationMessage('Start a covexcode chat first, then use the Platform actions.');
+			return;
+		}
+		if (!this.deps.getCapabilities().platformActions) {
+			void vscode.window.showInformationMessage(
+				'Update covexcode to use deploy, publish, database and auth actions from this panel.',
+			);
+			return;
+		}
+		type Action = 'deploy' | 'publish' | 'backend' | 'db' | 'auth';
+		const pick = await vscode.window.showQuickPick(
+			[
+				{ label: 'Deploy project…', description: 'vercel or netlify', action: 'deploy' as Action },
+				{ label: 'Publish current workspace…', description: 'a static page or artifact', action: 'publish' as Action },
+				{ label: 'Deploy backend…', description: 'the project at the workspace root', action: 'backend' as Action },
+				{ label: 'Query database…', description: 'run one SQL statement', action: 'db' as Action },
+				{ label: 'Enable auth…', description: 'sign-up / sign-in for the published project', action: 'auth' as Action },
+			],
+			{ placeHolder: 'Platform action' },
+		);
+		if (!pick) {
+			return;
+		}
+		switch (pick.action) {
+			case 'deploy': {
+				const target = await vscode.window.showQuickPick(
+					[
+						{ label: 'Vercel — Preview', provider: 'vercel', production: false },
+						{ label: 'Vercel — Production', provider: 'vercel', production: true },
+						{ label: 'Netlify — Preview', provider: 'netlify', production: false },
+					],
+					{ placeHolder: 'Deploy target' },
+				);
+				if (target) {
+					await this.runAction('Deploy project', 'deploy_project', {
+						provider: target.provider,
+						production: target.production,
+					});
+				}
+				return;
+			}
+			case 'publish': {
+				const target = await vscode.window.showInputBox({
+					prompt: 'Path to publish, relative to the workspace',
+					value: '.',
+				});
+				if (target !== undefined) {
+					await this.runAction('Publish workspace', 'publish_artifact', { path: target.trim() || '.' });
+				}
+				return;
+			}
+			case 'backend': {
+				const target = await vscode.window.showInputBox({
+					prompt: 'Backend project path, relative to the workspace',
+					value: '.',
+				});
+				if (target !== undefined) {
+					await this.runAction('Deploy backend', 'deploy_backend', { path: target.trim() || '.' });
+				}
+				return;
+			}
+			case 'db': {
+				const sql = await vscode.window.showInputBox({
+					prompt: 'SQL statement to run against this project’s database',
+					placeHolder: 'select count(*) from users',
+				});
+				if (sql?.trim()) {
+					await this.runAction('Query database', 'db_query', { path: '.', sql: sql.trim() });
+				}
+				return;
+			}
+			case 'auth':
+				await this.runAction('Enable auth', 'enable_auth', { path: '.' });
+				return;
+		}
+	}
+
+	private async runAction(label: string, tool: string, args: Record<string, unknown>): Promise<void> {
+		const client = this.deps.getClient();
+		const cwd = this.deps.getCwd();
+		if (!client || !cwd) {
+			return;
+		}
+		const confirmed = await vscode.window.showWarningMessage(
+			`${label}? This runs through covexcode in this workspace.`,
+			{ modal: true },
+			'Run',
+		);
+		if (confirmed !== 'Run') {
+			return;
+		}
+		try {
+			const result = await vscode.window.withProgress(
+				{ location: vscode.ProgressLocation.Notification, title: `covexcode: ${label}`, cancellable: false },
+				() => client.invokePlatformTool(cwd, tool, args),
+			);
+			await this.refresh();
+			const choice = await vscode.window.showInformationMessage(
+				result.display || `${label} finished.`,
+				'Show details',
+			);
+			if (choice === 'Show details') {
+				const document = await vscode.workspace.openTextDocument({
+					content: result.content || result.display,
+					language: 'markdown',
+				});
+				await vscode.window.showTextDocument(document, { preview: true });
+			}
+		} catch (error) {
+			void vscode.window.showErrorMessage(`covexcode: ${label} failed — ${describeError(error)}`);
 		}
 	}
 }
