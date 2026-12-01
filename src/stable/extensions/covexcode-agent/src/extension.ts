@@ -136,6 +136,7 @@ import {
 	saveAccountCredentials,
 	type AccountCredentials,
 } from './accountLogin';
+import { openCovexcodeSettings } from './settingsView';
 import {
 	AUTH_PROVIDER_ID,
 	registerCovexcodeAuthProvider,
@@ -2159,6 +2160,12 @@ export function activate(context: vscode.ExtensionContext): void {
 			await clearAccountCredentials();
 			authProvider.refreshFromDisk();
 			void vscode.window.showInformationMessage('covexcode: signed out of covexcode.com.');
+		}),
+	);
+
+	context.subscriptions.push(
+		vscode.commands.registerCommand('covexcode.openSettings', (tab?: string) => {
+			openCovexcodeSettings(context, tab || 'general');
 		}),
 	);
 

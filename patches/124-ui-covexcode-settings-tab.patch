@@ -1,0 +1,113 @@
+diff --git a/src/vs/workbench/contrib/preferences/browser/media/settingsEditor2.css b/src/vs/workbench/contrib/preferences/browser/media/settingsEditor2.css
+index f2540882..12f508ba 100644
+--- a/src/vs/workbench/contrib/preferences/browser/media/settingsEditor2.css
++++ b/src/vs/workbench/contrib/preferences/browser/media/settingsEditor2.css
+@@ -155,6 +155,11 @@
+ 	border-bottom: 1px solid transparent;
+ }
+ 
++.settings-editor > .settings-header .settings-tabs-widget > .monaco-action-bar .action-item .action-label[aria-label="Covexcode Settings"],
++.settings-editor > .settings-header .settings-tabs-widget > .monaco-action-bar .action-item .action-label[aria-label="Covexcode IDE Settings"] {
++	color: var(--vscode-textLink-foreground);
++}
++
+ .settings-editor > .settings-body {
+ 	position: relative;
+ }
+
+diff --git a/src/vs/workbench/contrib/preferences/browser/preferencesWidgets.ts b/src/vs/workbench/contrib/preferences/browser/preferencesWidgets.ts
+index 4db6d89a..bb84e84a 100644
+--- a/src/vs/workbench/contrib/preferences/browser/preferencesWidgets.ts
++++ b/src/vs/workbench/contrib/preferences/browser/preferencesWidgets.ts
+@@ -25,6 +25,7 @@ import { IEditorDecorationsCollection } from '../../../../editor/common/editorCo
+ import { ILanguageService } from '../../../../editor/common/languages/language.js';
+ import { IModelDeltaDecoration, TrackedRangeStickiness } from '../../../../editor/common/model.js';
+ import { localize } from '../../../../nls.js';
++import { ICommandService } from '../../../../platform/commands/common/commands.js';
+ import { ConfigurationTarget } from '../../../../platform/configuration/common/configuration.js';
+ import { IContextKey, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+ import { IContextMenuService, IContextViewService } from '../../../../platform/contextview/browser/contextView.js';
+@@ -34,6 +35,7 @@ import { IHoverService } from '../../../../platform/hover/browser/hover.js';
+ import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+ import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
+ import { ILabelService } from '../../../../platform/label/common/label.js';
++import { IProductService } from '../../../../platform/product/common/productService.js';
+ import { asCssVariable, badgeBackground, badgeForeground, contrastBorder } from '../../../../platform/theme/common/colorRegistry.js';
+ import { isWorkspaceFolder, IWorkspaceContextService, IWorkspaceFolder, WorkbenchState } from '../../../../platform/workspace/common/workspace.js';
+ import { IWorkbenchEnvironmentService } from '../../../services/environment/common/environmentService.js';
+@@ -219,6 +221,7 @@ export interface ISettingsTargetsWidgetOptions {
+ export class SettingsTargetsWidget extends Widget {
+ 
+ 	private settingsSwitcherBar!: ActionBar;
++	private covexcodeSettingsLink!: Action;
+ 	private userLocalSettings!: Action;
+ 	private userRemoteSettings!: Action;
+ 	private workspaceSettings!: Action;
+@@ -238,7 +241,9 @@ export class SettingsTargetsWidget extends Widget {
+ 		@IInstantiationService private readonly instantiationService: IInstantiationService,
+ 		@IWorkbenchEnvironmentService private readonly environmentService: IWorkbenchEnvironmentService,
+ 		@ILabelService private readonly labelService: ILabelService,
+-		@ILanguageService private readonly languageService: ILanguageService
++		@ILanguageService private readonly languageService: ILanguageService,
++		@ICommandService private readonly commandService: ICommandService,
++		@IProductService private readonly productService: IProductService
+ 	) {
+ 		super();
+ 		this.options = options ?? {};
+@@ -266,6 +271,15 @@ export class SettingsTargetsWidget extends Widget {
+ 			actionViewItemProvider: (action: IAction, options: IActionViewItemOptions) => action.id === 'folderSettings' ? this.folderSettings : undefined
+ 		}));
+ 
++		this.covexcodeSettingsLink = this._register(new Action(
++			'covexcodeSettings',
++			`${this.productService.nameLong} Settings`,
++			'.settings-tab',
++			true,
++			() => this.commandService.executeCommand('workbench.action.openCovexcodeSettings')
++		));
++		this.covexcodeSettingsLink.tooltip = localize('covexcodeSettings', "{0} Settings", this.productService.nameShort);
++
+ 		this.userLocalSettings = this._register(new Action('userSettings', '', '.settings-tab', true, () => this.updateTarget(ConfigurationTarget.USER_LOCAL)));
+ 		this.userLocalSettings.tooltip = localize('userSettings', "User");
+ 
+@@ -284,7 +298,7 @@ export class SettingsTargetsWidget extends Widget {
+ 		this.resetLabels();
+ 		this.update();
+ 
+-		this.settingsSwitcherBar.push([this.userLocalSettings, this.userRemoteSettings, this.workspaceSettings, this.folderSettingsAction]);
++		this.settingsSwitcherBar.push([this.userLocalSettings, this.userRemoteSettings, this.workspaceSettings, this.folderSettingsAction, this.covexcodeSettingsLink]);
+ 	}
+ 
+ 	get settingsTarget(): SettingsTarget | null {
+
+diff --git a/src/vs/workbench/contrib/preferences/browser/preferences.contribution.ts b/src/vs/workbench/contrib/preferences/browser/preferences.contribution.ts
+index 006b15f7..0e0577e9 100644
+--- a/src/vs/workbench/contrib/preferences/browser/preferences.contribution.ts
++++ b/src/vs/workbench/contrib/preferences/browser/preferences.contribution.ts
+@@ -367,6 +367,26 @@ class PreferencesActionsContribution extends Disposable implements IWorkbenchCon
+ 			}
+ 		}));
+ 
++		this._register(registerAction2(class extends Action2 {
++			constructor() {
++				super({
++					id: 'workbench.action.openCovexcodeSettings',
++					title: nls.localize2('openCovexcodeSettings', "Open Covexcode Settings"),
++					category,
++					f1: true,
++				});
++			}
++			async run(accessor: ServicesAccessor) {
++				const commandService = accessor.get(ICommandService);
++				const preferencesService = accessor.get(IPreferencesService);
++				try {
++					await commandService.executeCommand('covexcode.openSettings');
++				} catch {
++					await preferencesService.openSettings({ jsonEditor: false, query: '@id:covexcode.' });
++				}
++			}
++		}));
++
+ 		this._register(registerAction2(class extends Action2 {
+ 			constructor() {
+ 				super({
