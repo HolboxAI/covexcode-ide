@@ -24,7 +24,8 @@
   },
   "activationEvents": [
     "onStartupFinished",
-    "onView:covexcode.manager.view"
+    "onView:covexcode.manager.view",
+    "onView:covexcode.platform.view"
   ],
   "main": "./out/extension",
   "extensionKind": [
@@ -262,6 +263,36 @@
         "command": "covexcode.manager.teammateActions",
         "title": "Manager: Teammate Actions",
         "category": "covexcode"
+      },
+      {
+        "command": "covexcode.platform.refresh",
+        "title": "Platform: Refresh",
+        "category": "covexcode",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "covexcode.platform.openUrl",
+        "title": "Platform: Open Deployment",
+        "category": "covexcode",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "covexcode.platform.copyUrl",
+        "title": "Platform: Copy Deployment URL",
+        "category": "covexcode",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "covexcode.platform.revealPath",
+        "title": "Platform: Reveal Project",
+        "category": "covexcode",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "covexcode.platform.copyArtifactId",
+        "title": "Platform: Copy Artifact ID",
+        "category": "covexcode",
+        "icon": "$(symbol-key)"
       }
     ],
     "viewsContainers": {
@@ -279,6 +310,11 @@
           "id": "covexcode.manager.view",
           "name": "Manager",
           "type": "tree"
+        },
+        {
+          "id": "covexcode.platform.view",
+          "name": "Platform",
+          "type": "tree"
         }
       ]
     },
@@ -292,6 +328,11 @@
         {
           "command": "covexcode.manager.refresh",
           "when": "view == covexcode.manager.view",
+          "group": "navigation@1"
+        },
+        {
+          "command": "covexcode.platform.refresh",
+          "when": "view == covexcode.platform.view",
           "group": "navigation@1"
         }
       ],
@@ -310,6 +351,26 @@
           "command": "covexcode.manager.retryTeammate",
           "when": "view == covexcode.manager.view && (viewItem == teammate-finished || viewItem == teammate-stopped || viewItem == teammate-interrupted)",
           "group": "teammate@2"
+        },
+        {
+          "command": "covexcode.platform.openUrl",
+          "when": "view == covexcode.platform.view && viewItem =~ /^deployment-/",
+          "group": "platform@1"
+        },
+        {
+          "command": "covexcode.platform.copyUrl",
+          "when": "view == covexcode.platform.view && viewItem =~ /^deployment-/",
+          "group": "platform@2"
+        },
+        {
+          "command": "covexcode.platform.revealPath",
+          "when": "view == covexcode.platform.view && (viewItem =~ /^deployment-/ || viewItem =~ /^artifact-/)",
+          "group": "platform@3"
+        },
+        {
+          "command": "covexcode.platform.copyArtifactId",
+          "when": "view == covexcode.platform.view && viewItem =~ /^artifact-/",
+          "group": "platform@4"
         }
       ]
     },
