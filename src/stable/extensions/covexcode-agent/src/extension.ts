@@ -65,6 +65,7 @@ import {
 } from './lspDiagnostics';
 import { AgentActivityTracker, type AgentActivityEvent } from './agentActivity';
 import { registerManagerView } from './managerView';
+import { registerPlatformView } from './platformView';
 import { CdpClient } from './cdpClient';
 import { serializeAxTree, AxNode } from './axTree';
 import { agentLaunchCandidates, bundledAgentPath, type AgentCandidate } from './agent/launch';
@@ -627,6 +628,10 @@ export function activate(context: vscode.ExtensionContext): void {
 		getCapabilities: () => agentMultiAgent,
 		getTracker: () => agentActivity,
 	});
+	// The Platform view reads the agent's local deploy/publish registries. It
+	// needs no ACP connection — the files are written by whichever covexcode
+	// process ran the tool — so it can populate before the first chat turn.
+	registerPlatformView(context);
 	const refreshAgentBadge = (): void => {
 		const running = agentActivity.runningCount();
 		if (running === 0) {
