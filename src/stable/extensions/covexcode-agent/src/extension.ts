@@ -628,10 +628,14 @@ export function activate(context: vscode.ExtensionContext): void {
 		getCapabilities: () => agentMultiAgent,
 		getTracker: () => agentActivity,
 	});
-	// The Platform view reads the agent's local deploy/publish registries. It
-	// needs no ACP connection — the files are written by whichever covexcode
-	// process ran the tool — so it can populate before the first chat turn.
-	registerPlatformView(context);
+	// The Platform view reads the agent's local deploy/publish registries, so
+	// its history populates without a connection. Its actions use the ACP
+	// bridge, which only exists once a chat has started the agent.
+	registerPlatformView(context, {
+		getClient: () => client,
+		getCwd: () => currentWorkspace().cwd,
+		getCapabilities: () => agentMultiAgent,
+	});
 	const refreshAgentBadge = (): void => {
 		const running = agentActivity.runningCount();
 		if (running === 0) {
