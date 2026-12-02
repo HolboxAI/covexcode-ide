@@ -6,6 +6,25 @@ Companion to `docs/PLAN.md` (phases) and the "Parity Without Bloat" feature-map 
 
 **Precedent worth knowing before treating the full fork as a blocker:** Cursor's actual first version (v0.1, March 2023) was built on CodeMirror, not a VS Code fork — they only moved to a VSCodium-based fork later, once they had product-market fit. Kiro started as a 3-person internal side project that grew through dogfooding before AWS invested infra behind it. Neither started by solving the heavy fork-build-pipeline problem first. Lean here, on purpose.
 
+## Status 2026-12-02 — P4 and P5 shipped
+
+P4 (Manager) and P5 (Platform) are implemented; the sections below are the original scoping, kept for context.
+
+Shipped:
+- **CLI multi-agent core** — parallel subagents, worktree workers with patch apply/verify, task DAG, mailbox, background teammates, `/agents` `/subagents` `/teammates` `/tasks` (`HolboxAI/covexcode` `docs/MULTI_AGENT_ARCHITECTURE.md`, Phases 0–5).
+- **Manager sidebar** (`covexcode.manager.view`) — running agents, teammate jobs with stop/retry/report, task DAG, lead inbox, agent types (#86).
+- **Covexcode sessions provider** in the Agents window (#87).
+- **Platform sidebar** (`covexcode.platform.view`) — deployments and published artifacts read from the local registries, with open/copy/reveal (#88).
+- **Platform actions** — Deploy / Publish / Deploy backend / Query DB / Enable auth through the allowlisted ACP `platform/invoke` bridge, gated on `covexcode.platformActions` (#89, covexcode#190); live with agent 1.18.2 + IDE pin (#91).
+- **CI hardening** — chromium `update.py` and `dpkg-shlibdeps` retry with backoff and a jsDelivr mirror on 429 (#90).
+
+Still open:
+- [ ] Tier 4 secrets management — the prerequisite for real `deploy_backend` use.
+- [ ] Bundled-platform visibility/export and the published blast-radius/permissions story.
+- [ ] Upstream rebase decision — pin is 1.126.0 while VS Code has moved on; set a date/scope.
+- [ ] Windows EV certificate validation (blocked at address verification); macOS notarization reliability.
+- [ ] Tier 4: file/blob storage, serverless/edge functions, cron/scheduled jobs, realtime.
+
 ## Now: Tier 1 (baseline IDE — mostly "free" once P1 builds clean)
 
 These aren't new engineering so much as *verification and enablement* once a build exists — the work is confirming Code-OSS's own capabilities carry over correctly through the rebrand, not building them from scratch.
