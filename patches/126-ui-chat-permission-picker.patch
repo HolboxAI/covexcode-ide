@@ -1,0 +1,172 @@
+diff --git a/src/vs/platform/actionWidget/browser/actionWidget.css b/src/vs/platform/actionWidget/browser/actionWidget.css
+--- a/src/vs/platform/actionWidget/browser/actionWidget.css
++++ b/src/vs/platform/actionWidget/browser/actionWidget.css
+@@ -10,12 +10,12 @@
+ 	z-index: 40;
+ 	display: block;
+ 	width: 100%;
+-	border: 1px solid var(--vscode-editorHoverWidget-border) !important;
+-	border-radius: var(--vscode-cornerRadius-large);
+-	background-color: var(--vscode-menu-background);
+-	color: var(--vscode-menu-foreground);
++	border: 1px solid #282828 !important;
++	border-radius: 8px;
++	background-color: #181818;
++	color: #e0e0e0;
+ 	padding: 4px;
+-	box-shadow: var(--vscode-shadow-lg);
++	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+ }
+ 
+ .context-view-block {
+@@ -63,10 +63,9 @@
+ }
+ 
+ .action-widget .monaco-list .monaco-list-row.action.focused:not(.option-disabled) {
+-	background-color: var(--vscode-list-hoverBackground) !important;
+-	color: var(--vscode-list-hoverForeground);
+-	outline: 1px solid var(--vscode-menu-selectionBorder, transparent);
+-	outline-offset: -2px;
++	background-color: #242424 !important;
++	color: #ffffff;
++	outline: none;
+ }
+ 
+ .action-widget .monaco-list-row.group-header {
+@@ -178,8 +177,8 @@
+ 	padding-left: 18px;
+ 	font-size: 11px;
+ 	line-height: 14px;
+-	color: var(--vscode-descriptionForeground);
+-	opacity: 0.8;
++	color: #888888;
++	opacity: 1;
+ 	overflow: hidden;
+ 	text-overflow: ellipsis;
+ 	white-space: nowrap;
+@@ -209,8 +208,8 @@
+ /* Action bar */
+ 
+ .action-widget .action-widget-action-bar {
+-	background-color: var(--vscode-menu-background);
+-	border-top: 1px solid var(--vscode-editorHoverWidget-border);
++	background-color: #181818;
++	border-top: 1px solid #262626;
+ 	margin-top: 4px;
+ }
+ 
+@@ -226,7 +225,7 @@
+ }
+ 
+ .action-widget-action-bar .action-label {
+-	color: var(--vscode-textLink-activeForeground);
++	color: #9b9b9b;
+ 	font-size: 12px;
+ 	line-height: 22px;
+ 	padding: 0;
+@@ -239,6 +238,7 @@
+ }
+ 
+ .action-widget-action-bar .action-label:hover {
++	color: #e0e0e0;
+ 	background-color: transparent !important;
+ }
+ 
+diff --git a/src/vs/workbench/contrib/chat/browser/chat.shared.contribution.ts b/src/vs/workbench/contrib/chat/browser/chat.shared.contribution.ts
+--- a/src/vs/workbench/contrib/chat/browser/chat.shared.contribution.ts
++++ b/src/vs/workbench/contrib/chat/browser/chat.shared.contribution.ts
+@@ -510,7 +510,7 @@
+ 					type: 'string',
+ 					enum: [ChatPermissionLevel.Default, ChatPermissionLevel.AutoApprove],
+ 					enumDescriptions: [
+-						nls.localize('chat.defaultConfiguration.approvals.default', "Default Approvals — Copilot uses your configured settings."),
++						nls.localize('chat.defaultConfiguration.approvals.default', "Default Approvals — Covexcode uses your configured settings."),
+ 						nls.localize('chat.defaultConfiguration.approvals.autoApprove', "Bypass Approvals — all tool calls are auto-approved."),
+ 					],
+ 					default: ChatPermissionLevel.Default,
+@@ -518,7 +518,7 @@
+ 				},
+ 			},
+ 			default: { mode: 'interactive', approvals: ChatPermissionLevel.Default },
+-			markdownDescription: nls.localize('chat.defaultConfiguration.settingDescription', "Controls the default configuration (mode and approval behavior) for new agent sessions (such as Copilot CLI). You can still change the mode and approval level per session, and each session remembers what was used."),
++			markdownDescription: nls.localize('chat.defaultConfiguration.settingDescription', "Controls the default configuration (mode and approval behavior) for new agent sessions (such as Covexcode CLI). You can still change the mode and approval level per session, and each session remembers what was used."),
+ 		},
+ 		[ChatConfiguration.GlobalAutoApprove]: {
+ 			default: false,
+diff --git a/src/vs/workbench/contrib/chat/browser/widget/input/permissionPickerActionItem.ts b/src/vs/workbench/contrib/chat/browser/widget/input/permissionPickerActionItem.ts
+--- a/src/vs/workbench/contrib/chat/browser/widget/input/permissionPickerActionItem.ts
++++ b/src/vs/workbench/contrib/chat/browser/widget/input/permissionPickerActionItem.ts
+@@ -106,7 +106,7 @@
+ 				id: 'chat.permissions.default',
+ 				label: localize('permissions.default', "Default Approvals"),
+ 				shortLabel: localize('permissions.default.label', "Default Approvals"),
+-				detail: localize('permissions.default.subtext', "Copilot uses your configured settings"),
++				detail: localize('permissions.default.subtext', "Covexcode uses your configured settings"),
+ 				icon: ThemeIcon.fromId(Codicon.shield.id),
+ 				description: localize('permissions.default.description', "Use configured approval settings"),
+ 				elevated: false,
+@@ -217,7 +217,7 @@
+ 					const ext = delegate.getExtensionPermissions?.();
+ 					const url = ext?.sessionType === SessionType.ClaudeCode
+ 						? 'https://code.claude.com/docs/en/permission-modes#available-modes'
+-						: 'https://aka.ms/vscode/docs/permissions';
++						: 'https://covexcode.com';
+ 					await openerService.open(URI.parse(url));
+ 				}
+ 			}],
+diff --git a/src/vs/workbench/contrib/chat/browser/widget/media/chat.css b/src/vs/workbench/contrib/chat/browser/widget/media/chat.css
+--- a/src/vs/workbench/contrib/chat/browser/widget/media/chat.css
++++ b/src/vs/workbench/contrib/chat/browser/widget/media/chat.css
+@@ -1734,23 +1734,37 @@
+ 	border-radius: var(--vscode-cornerRadius-small);
+ 	display: flex;
+ 	align-items: center;
+-	color: var(--vscode-icon-foreground);
+-}
+-
+-.interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label.warning {
+-	color: var(--vscode-problemsWarningIcon-foreground);
+-}
+-
+-.interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label.warning .codicon {
+-	color: var(--vscode-problemsWarningIcon-foreground) !important;
+-}
+-
++	color: #b0b0b0;
++}
++
++.interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label .codicon {
++	color: #b0b0b0;
++}
++
++.interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label.warning,
+ .interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label.info {
+-	color: var(--vscode-problemsInfoIcon-foreground);
+-}
+-
++	color: #b0b0b0;
++}
++
++.interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label.warning .codicon,
+ .interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label.info .codicon {
+-	color: var(--vscode-problemsInfoIcon-foreground) !important;
++	color: #b0b0b0 !important;
++}
++
++.interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label:hover,
++.interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label[aria-expanded="true"] {
++	color: #e0e0e0;
++	background-color: #242424;
++}
++
++.interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label:hover .codicon,
++.interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label[aria-expanded="true"] .codicon {
++	color: #e0e0e0 !important;
++}
++
++.interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label:focus,
++.interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label:focus-visible {
++	outline: none !important;
+ }
+ 
+ .monaco-workbench .interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label .codicon-chevron-down {

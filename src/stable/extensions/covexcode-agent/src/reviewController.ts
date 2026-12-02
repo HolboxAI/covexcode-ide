@@ -121,6 +121,7 @@ export interface ReviewHost {
 	}): Promise<void>;
 	openPlainFile(fsPath: string): Promise<void>;
 	publishState(state: PublishedReviewState): void;
+	getPreEditSnapshot?(sessionResource: string, relativePath: string): { contentBase64?: string; existedBefore: boolean } | undefined;
 }
 
 const STATE_KEY_PREFIX = 'covexcode.review.state.v1:';
@@ -447,6 +448,24 @@ export class ReviewController {
 					if (rollbackFiles.length > 0) {
 						// Use safeRollbackFiles only — never pass restoreBeforeTurn (Scenario 3B).
 						await safeRollbackFiles(client, sessionId, rollbackFiles);
+					}
+					// Pre-edit snapshot fallback: If a file has an initial pre-edit snapshot recorded before any edits,
+					// and sidecar rollback didn't fully restore it (e.g. session recycled across turns), restore from pre-edit snapshot.
+					if (resolvedResource && this.host.getPreEditSnapshot) {
+						for (const key of plan.sidecarRollback) {
+							const entry = entryByKey.get(key);
+							const norm = entry ? this.validateEntryPath(entry) : null;
+							if (norm) {
+								const preSnap = this.host.getPreEditSnapshot(resolvedResource, norm.relativePath);
+								if (preSnap) {
+									if (!preSnap.existedBefore) {
+										await this.host.deleteFileAndCloseTabs(norm.fsPath);
+									} else if (preSnap.contentBase64 !== undefined) {
+										await this.host.writeFileSnapshot(norm.fsPath, preSnap.contentBase64);
+									}
+								}
+							}
+						}
 					}
 					// Safety cleanup for added files (reusing restoreCheckpoint delete + tab-close logic)
 					for (const key of plan.sidecarRollback) {

@@ -395,9 +395,13 @@
             "auto",
             "manual"
           ],
+          "enumDescriptions": [
+            "Auto-approve safe file edits and reads, while prompting before destructive shell commands (maps to COVEXCODE_TOOLS_APPROVAL=destructive).",
+            "Prompt for confirmation on every file edit and shell command (maps to COVEXCODE_TOOLS_APPROVAL=always)."
+          ],
           "default": "auto",
           "order": 8,
-          "markdownDescription": "How often the session asks before running tools. `auto` (default) asks only about destructive actions; `manual` asks about every write and command. Toggle with the `/mode` chat command or **covexcode: Toggle Permission Mode**."
+          "markdownDescription": "How often the session asks before running tools in Default Approvals mode. `auto` (default) asks only about destructive actions; `manual` asks about every write and command. When the chat input picker is set to **Bypass Approvals** or **Autopilot**, all tool calls are auto-approved. Toggle with the `/mode` chat command or **covexcode: Toggle Permission Mode**."
         },
         "covexcode.feedback.enabled": {
           "type": "boolean",
