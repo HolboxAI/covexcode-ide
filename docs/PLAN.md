@@ -24,6 +24,24 @@ Every PR shipped against the Rust core continues to compound into this repo for 
 | P5 | Deploy/DB/auth/artifacts as native sidebar panels, not chat tool calls | P3 |
 | P6 | Signed installer, auto-update, launch positioned at frontend engineers | P1–P5 |
 
+## Implementation status — 2026-12-02
+
+The phase notes above are the original scoping (September). Current state:
+
+| Phase | State |
+|---|---|
+| P0 | **Done.** ACP JSON-RPC over stdio; `HeadlessSession` is the engine behind `--acp` and `--listen`. The CLI's own `docs/MULTI_AGENT_ARCHITECTURE.md` records Phases 0–5 (registry, subagents, worktrees, task DAG, mailbox, teammates). |
+| P1 | **Done.** Stable Code-OSS fork, rebrand, Open VSX, versioned releases, auto-update feed. |
+| P2 | **Done.** Thin `covexcode-agent` extension: chat participant, native diff/approval UI, inline edit. |
+| P3 | **Done.** Plan mode, per-hunk diff review, todos, `COVEXCODE.md`/`AGENTS.md` memory, Tab completion, cost/usage meter, framework detection, VS Code import. |
+| P4 | **Done.** Parallel worktree-isolated subagents and the task DAG/mailbox/teammates live in the CLI. IDE surface: Manager sidebar view (`covexcode.manager.view`, #86) and a Covexcode `ISessionsProvider` in the Agents window (#87). |
+| P5 | **Done.** Platform sidebar view (`covexcode.platform.view`, #88) over the local deploy/publish registries, plus capability-gated Deploy/Publish/Backend/Database/Auth actions (#89) running through the CLI's allowlisted ACP `platform/invoke` bridge (covexcode#190). Live with agent 1.18.2 and the IDE pin (#91). |
+| P6 | **In progress.** Auto-update and Developer ID-signed macOS builds ship; notarization is best-effort. Windows builds are unsigned pending EV certificate validation. Launch positioning is not written. |
+
+Operational notes:
+- The agent is a pinned sidecar (`agent.lock.json`); runtime changes ship via a `Cargo.toml` bump in `HolboxAI/covexcode` → `release.yml` tags and publishes assets → the IDE pin is updated from `sidecar-manifest.json`.
+- Linux CI's chromium `update.py` and `dpkg-shlibdeps` fetches retry with backoff and fall back to jsDelivr when `raw.githubusercontent.com` returns 429 (#90).
+
 ## Build model for P1 — patch-at-build, not a diverged fork
 
 Confirmed by reading VSCodium's actual build scripts (`github.com/VSCodium/vscodium`), not their marketing: their pipeline does a fresh shallow clone of a pinned upstream `microsoft/vscode` commit **every build**, overlays branding assets, rewrites `product.json` via `jq`, and applies ~69 patch files with `git apply`. There is no permanently-diverged git history to merge — VSCodium's own repo contains only build-script commits, never a merge of VS Code's history.
