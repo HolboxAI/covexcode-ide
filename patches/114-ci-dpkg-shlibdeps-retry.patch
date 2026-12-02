@@ -1,5 +1,5 @@
 diff --git a/build/linux/debian/calculate-deps.ts b/build/linux/debian/calculate-deps.ts
-index 98a9630..74e2c19 100644
+index 98a9630..4a023f0 100644
 --- a/build/linux/debian/calculate-deps.ts
 +++ b/build/linux/debian/calculate-deps.ts
 @@ -4,13 +4,15 @@
@@ -19,7 +19,7 @@ index 98a9630..74e2c19 100644
  export function generatePackageDeps(files: string[], arch: DebianArchString, chromiumSysroot: string, vscodeSysroot: string): Set<string>[] {
  	const dependencies: Set<string>[] = files.map(file => calculatePackageDeps(file, arch, chromiumSysroot, vscodeSysroot));
  	const additionalDepsSet = new Set(additionalDeps);
-@@ -35,9 +37,30 @@ function calculatePackageDeps(binaryPath: string, arch: DebianArchString, chromi
+@@ -35,9 +37,40 @@ function calculatePackageDeps(binaryPath: string, arch: DebianArchString, chromi
  	});
  	const dpkgShlibdepsUrl = `https://raw.githubusercontent.com/chromium/chromium/${chromiumManifest[0].version}/third_party/dpkg-shlibdeps/dpkg-shlibdeps.pl`;
  	const dpkgShlibdepsScriptLocation = `${tmpdir()}/dpkg-shlibdeps.pl`;
@@ -33,14 +33,24 @@ index 98a9630..74e2c19 100644
 +		// "syntax error at /tmp/dpkg-shlibdeps.pl line 1, near 429:".
 +		// Retry the fetch and verify it really is the Perl script before
 +		// reusing it for every binary in this process.
-+		const result = spawnSync('curl', [
++		const dpkgShlibdepsMirror = `https://cdn.jsdelivr.net/gh/chromium/chromium@${chromiumManifest[0].version}/third_party/dpkg-shlibdeps/dpkg-shlibdeps.pl`;
++		const fetchScript = (url: string) => spawnSync('curl', [
 +			'--fail',
 +			'--location',
-+			'--retry', '6',
++			'--retry', '8',
 +			'--retry-delay', '5',
-+			dpkgShlibdepsUrl,
++			'--retry-max-time', '120',
++			url,
 +			'-o', dpkgShlibdepsScriptLocation
 +		]);
++		// Retry the raw endpoint with a real backoff window, then try the
++		// jsDelivr mirror: shared CI IPs hit HTTP 429 while a run is already
++		// several minutes in, and retrying only the same endpoint is what
++		// turned that into a failed packaging step.
++		let result = fetchScript(dpkgShlibdepsUrl);
++		if (result.status !== 0) {
++			result = fetchScript(dpkgShlibdepsMirror);
++		}
 +		if (result.status !== 0) {
 +			throw new Error('Cannot retrieve dpkg-shlibdeps. Stderr:\n' + result.stderr);
 +		}
