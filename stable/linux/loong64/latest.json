@@ -1,9 +1,9 @@
 {
-  "url": "https://github.com/HolboxAI/covexcode-ide/releases/download/1.126.3.518/Covexcode-linux-loong64-1.126.3.518.tar.gz",
-  "name": "1.126.3.518",
-  "version": "94b625d85553b0ec39d493d3efd2c3a0873f10a5",
-  "productVersion": "1.126.3.518",
-  "hash": "9cafe728c360e72488cef24e966f5d990d6b08ed",
-  "timestamp": "1796139087391",
-  "sha256hash": "e29affdf6d2a61eca7a0787cbc0858f8b7d0ded7d870d1f5341a9c66296e5758"
+  "url": "https://github.com/HolboxAI/covexcode-ide/releases/download/1.126.3.522/Covexcode-linux-loong64-1.126.3.522.tar.gz",
+  "name": "1.126.3.522",
+  "version": "2ecc085e82db3e727cc3136fe93f3c2409841520",
+  "productVersion": "1.126.3.522",
+  "hash": "96e35cbc46deab03ad12edc9829a2b7d86e57115",
+  "timestamp": "1796202899234",
+  "sha256hash": "202ee686c89ebb4a414d3b154092232c544cf2f2e400b8d15fafd1cb336b5168"
 }
