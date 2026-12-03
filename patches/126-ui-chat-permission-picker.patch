@@ -224,17 +224,17 @@ diff --git a/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts
  		// Log first so the upcoming _syncInputStateToModel write can be attributed
  		// to a permission-level change (which also indirectly writes selectedModel).
  		logChangesToStateModel(this._inputModel, `setPermissionLevel -> _syncInputStateToModel (level=${level}, currentLanguageModel=${this._currentLanguageModel.get()?.identifier}) in ${this._currentSessionKey}`, undefined, undefined, this.logService);
-+@@ -1291,7 +1295,11 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
-+ 		logChangesToStateModel(this._inputModel, `setting empty model state for ${this._widget?.viewModel?.sessionResource.toString()} in ${this._currentSessionKey}`, undefined, undefined, this.logService);
-+ 		const currentLevel = this._inputModel?.state?.get()?.permissionLevel;
-+ 		if (currentLevel === undefined || !isChatPermissionLevel(currentLevel)) {
-+-			this.setPermissionLevel(this.getDefaultPermissionLevel());
-++			const emptyStateLevel = this._emptyInputState.get()?.permissionLevel;
-++			const fallbackLevel = this._lastSyncedPermissionSession !== undefined
-++				? this._currentPermissionLevel.get()
-++				: (emptyStateLevel !== undefined && isChatPermissionLevel(emptyStateLevel) ? emptyStateLevel : this.getDefaultPermissionLevel());
-++			this.setPermissionLevel(this.getPermittedPermissionLevel(fallbackLevel));
-+ 		}
+@@ -1291,7 +1295,11 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+ 		logChangesToStateModel(this._inputModel, `setting empty model state for ${this._widget?.viewModel?.sessionResource.toString()} in ${this._currentSessionKey}`, undefined, undefined, this.logService);
+ 		const currentLevel = this._inputModel?.state?.get()?.permissionLevel;
+ 		if (currentLevel === undefined || !isChatPermissionLevel(currentLevel)) {
+-			this.setPermissionLevel(this.getDefaultPermissionLevel());
++			const emptyStateLevel = this._emptyInputState.get()?.permissionLevel;
++			const fallbackLevel = this._lastSyncedPermissionSession !== undefined
++				? this._currentPermissionLevel.get()
++				: (emptyStateLevel !== undefined && isChatPermissionLevel(emptyStateLevel) ? emptyStateLevel : this.getDefaultPermissionLevel());
++			this.setPermissionLevel(this.getPermittedPermissionLevel(fallbackLevel));
+ 		}
  @@ -1391,8 +1399,13 @@
  			}
  
