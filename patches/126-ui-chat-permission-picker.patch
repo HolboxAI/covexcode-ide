@@ -170,6 +170,28 @@ diff --git a/src/vs/workbench/contrib/chat/browser/widget/media/chat.css b/src/v
  }
  
  .monaco-workbench .interactive-session .chat-secondary-toolbar .chat-input-picker-item .action-label .codicon-chevron-down {
+diff --git a/src/vs/workbench/contrib/chat/browser/actions/chatExecuteActions.ts b/src/vs/workbench/contrib/chat/browser/actions/chatExecuteActions.ts
+--- a/src/vs/workbench/contrib/chat/browser/actions/chatExecuteActions.ts
++++ b/src/vs/workbench/contrib/chat/browser/actions/chatExecuteActions.ts
+@@ -912,6 +912,7 @@ class SendToNewChatAction extends Action2 {
+ 		}
+ 
+ 		const inputBeforeClear = widget.getInput();
++		const permissionLevelBeforeClear = widget.input.currentModeInfo.permissionLevel;
+ 
+ 		// Cancel any in-progress request before clearing
+ 		if (widget.viewModel) {
+@@ -929,6 +930,10 @@ class SendToNewChatAction extends Action2 {
+ 
+ 		await clearChatSessionPreservingType(widget, viewsService, undefined, configurationService, chatSessionsService);
+ 
++		if (permissionLevelBeforeClear !== undefined) {
++			widget.input.setPermissionLevel(permissionLevelBeforeClear);
++		}
++
+ 		widget.acceptInput(inputBeforeClear, { storeToHistory: true });
+ 	}
+ }
 diff --git a/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts b/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts
 --- a/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts
 +++ b/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts
@@ -202,7 +224,18 @@ diff --git a/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts
  		// Log first so the upcoming _syncInputStateToModel write can be attributed
  		// to a permission-level change (which also indirectly writes selectedModel).
  		logChangesToStateModel(this._inputModel, `setPermissionLevel -> _syncInputStateToModel (level=${level}, currentLanguageModel=${this._currentLanguageModel.get()?.identifier}) in ${this._currentSessionKey}`, undefined, undefined, this.logService);
-@@ -1391,8 +1399,13 @@
++@@ -1291,7 +1295,11 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
++ 		logChangesToStateModel(this._inputModel, `setting empty model state for ${this._widget?.viewModel?.sessionResource.toString()} in ${this._currentSessionKey}`, undefined, undefined, this.logService);
++ 		const currentLevel = this._inputModel?.state?.get()?.permissionLevel;
++ 		if (currentLevel === undefined || !isChatPermissionLevel(currentLevel)) {
++-			this.setPermissionLevel(this.getDefaultPermissionLevel());
+++			const emptyStateLevel = this._emptyInputState.get()?.permissionLevel;
+++			const fallbackLevel = this._lastSyncedPermissionSession !== undefined
+++				? this._currentPermissionLevel.get()
+++				: (emptyStateLevel !== undefined && isChatPermissionLevel(emptyStateLevel) ? emptyStateLevel : this.getDefaultPermissionLevel());
+++			this.setPermissionLevel(this.getPermittedPermissionLevel(fallbackLevel));
++ 		}
+ @@ -1391,8 +1399,13 @@
  			}
  
  			// Sync permission level (skip if global auto-approve is on, so the picker stays unchanged)
