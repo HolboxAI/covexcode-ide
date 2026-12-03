@@ -224,7 +224,7 @@ diff --git a/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts
  		// Log first so the upcoming _syncInputStateToModel write can be attributed
  		// to a permission-level change (which also indirectly writes selectedModel).
  		logChangesToStateModel(this._inputModel, `setPermissionLevel -> _syncInputStateToModel (level=${level}, currentLanguageModel=${this._currentLanguageModel.get()?.identifier}) in ${this._currentSessionKey}`, undefined, undefined, this.logService);
-@@ -1291,7 +1295,11 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+@@ -1291,5 +1295,9 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
  		logChangesToStateModel(this._inputModel, `setting empty model state for ${this._widget?.viewModel?.sessionResource.toString()} in ${this._currentSessionKey}`, undefined, undefined, this.logService);
  		const currentLevel = this._inputModel?.state?.get()?.permissionLevel;
  		if (currentLevel === undefined || !isChatPermissionLevel(currentLevel)) {
