@@ -1,39 +1,39 @@
 {
   "schemaVersion": 1,
-  "agentVersion": "1.18.2",
+  "agentVersion": "1.18.3",
   "protocolVersion": 1,
-  "releaseTag": "v1.18.2",
+  "releaseTag": "v1.18.3",
   "repository": "HolboxAI/covexcode",
   "artifacts": {
     "darwin-arm64": {
       "asset": "covexcode-agent-macos-aarch64",
-      "sha256": "16310bf2d418c935cc846f01f0b315185ca34fc9bd6a610026bbaa2fb80d9b15",
-      "size": 7062656
+      "sha256": "8b0ef6379c5af0483526ca98ac371406867f577cf0c3c95599d06800653f2a11",
+      "size": 7095712
     },
     "linux-arm64": {
       "asset": "covexcode-agent-linux-aarch64",
-      "sha256": "3dd140ced898d469b7876a3b5525b6ea9ca60f760f27401674a806d0543a6256",
-      "size": 11959616
+      "sha256": "c24dbac5ec2ec2fd0399e5a404d92477bc85a06ffc563438fc1634aed1b1e421",
+      "size": 11996552
     },
     "linux-arm64-musl": {
       "asset": "covexcode-agent-linux-aarch64-musl",
-      "sha256": "3ec269d6c94d9c574dfaa2691047e309ac796309549ebed56929c1a3c420d3b6",
-      "size": 7955304
+      "sha256": "588b2833c8e0bbdad2e36eac47b909269a4e4435d75b42da58e4d860c8cc0870",
+      "size": 8012720
     },
     "linux-x64": {
       "asset": "covexcode-agent-linux-x86_64",
-      "sha256": "bd2d1ce960a9b68fc2bf65a84e841b6951f3a07c8b6a0c3b3c56f6deffb64efe",
-      "size": 8327208
+      "sha256": "c2118c842d2dd14c1ecacc822ddb3173743d116f7f7ec63a235fe81a1dfb4502",
+      "size": 8384896
     },
     "linux-x64-musl": {
       "asset": "covexcode-agent-linux-x86_64-musl",
-      "sha256": "b56c135f1387357b61424f33c0912a9145510dd7915cd14311aba935529e0456",
-      "size": 9459216
+      "sha256": "5b22b5d8e40c93dce2bd143ef6d74f2d87df7f1578d282a2b2ea43d812a19ea7",
+      "size": 9520720
     },
     "win32-x64": {
       "asset": "covexcode-agent-windows-x86_64.exe",
-      "sha256": "cd1425fb220d7d6f350dec2f781016d99718c2b0d84e5445ea1de4bc373b9b08",
-      "size": 10453504
+      "sha256": "863259a1967d1ec300ebe5c3e5ca620913944ca51d448f6648018025d6eddb04",
+      "size": 10443264
     }
   }
 }
