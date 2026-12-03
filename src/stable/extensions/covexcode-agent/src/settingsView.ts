@@ -83,10 +83,13 @@ export function openCovexcodeSettings(_context: vscode.ExtensionContext, initial
 					const currentStatus = statusConfig.get<boolean>('statusBar.visible', true);
 					await statusConfig.update('statusBar.visible', !currentStatus, vscode.ConfigurationTarget.Global);
 					break;
-				case 'toggleTitleBar':
-					const titleConfig = vscode.workspace.getConfiguration('window');
-					const titleStyle = titleConfig.get<string>('titleBarStyle', 'custom');
+				case 'toggleTitleBar': {
+					const cfg = vscode.workspace.getConfiguration('window');
+					const current = cfg.get<string>('titleBarStyle', 'custom');
+					const next = current === 'custom' ? 'native' : 'custom';
+					await cfg.update('titleBarStyle', next, vscode.ConfigurationTarget.Global);
 					break;
+				}
 				case 'updateSetting':
 					if (msg.payload?.key !== undefined) {
 						const parts = msg.payload.key.split('.');
