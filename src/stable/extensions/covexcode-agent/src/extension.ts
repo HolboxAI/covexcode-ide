@@ -593,6 +593,11 @@ export function activate(context: vscode.ExtensionContext): void {
 	let sessionCwd: string | undefined;
 	let sessionModel: string | undefined;
 	let sessionApproval: string | undefined;
+	// Tracks live permission picker changes from the chat input so switching to
+	// Bypass Approvals or Autopilot mid-turn immediately unblocks pending and
+	// subsequent tool calls in the same turn.
+	const livePermissionLevelBySession = new Map<string, string>();
+	let activeTurnSessionResource: string | undefined;
 	// A checkpoint restore removes the later chat requests, which can leave
 	// `chatContext.history` empty on the next prompt even though the user is
 	// continuing the same conversation. Remember that restore so the next
@@ -1519,7 +1524,12 @@ export function activate(context: vscode.ExtensionContext): void {
 
 		// Resolve approval posture from the chat input's permission picker
 		// (`Default Approvals`, `Bypass Approvals`, `Autopilot`) and `covexcode.permissionMode`.
+		const requestSessionResource = (request as vscode.ChatRequest & { sessionResource?: vscode.Uri }).sessionResource?.toString()
+			?? vscode.window.activeChatPanelSessionResource?.toString();
 		const requestPermissionLevel = (request as vscode.ChatRequest & { permissionLevel?: string }).permissionLevel;
+		if (requestSessionResource && requestPermissionLevel) {
+			livePermissionLevelBySession.set(requestSessionResource, requestPermissionLevel);
+		}
 		const effectiveApproval = resolveEffectiveApproval(
 			requestPermissionLevel,
 			vscode.workspace.getConfiguration('covexcode').get<string>('permissionMode'),
@@ -1672,8 +1682,6 @@ export function activate(context: vscode.ExtensionContext): void {
 				updateUsageIndicator();
 			}
 		};
-		const requestSessionResource = (request as vscode.ChatRequest & { sessionResource?: vscode.Uri }).sessionResource?.toString()
-			?? vscode.window.activeChatPanelSessionResource?.toString();
 		const onPermissionRequest = (
 			permissionRequest: RequestPermissionRequest,
 			respond: (outcome: RequestPermissionOutcome) => void,
@@ -1683,7 +1691,12 @@ export function activate(context: vscode.ExtensionContext): void {
 				return;
 			}
 			if (permissionRequest.sessionId === activeSessionId) {
-				void askPermission(permissionRequest, diffContentProvider, stream, permissionGate, workspace.cwd, showRejectFeedbackFor, turnScopeId, effectiveApproval.bypassPrompt, preEditSnapshotStore, requestSessionResource)
+				const liveLevel = (requestSessionResource ? livePermissionLevelBySession.get(requestSessionResource) : undefined) ?? requestPermissionLevel;
+				const currentEffectiveApproval = resolveEffectiveApproval(
+					liveLevel,
+					vscode.workspace.getConfiguration('covexcode').get<string>('permissionMode'),
+				);
+				void askPermission(permissionRequest, diffContentProvider, stream, permissionGate, workspace.cwd, showRejectFeedbackFor, turnScopeId, currentEffectiveApproval.bypassPrompt, preEditSnapshotStore, requestSessionResource)
 					.then(respond)
 					.catch(() => respond({ outcome: 'cancelled' }));
 			} else {
@@ -1761,6 +1774,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		// that failure path skipped the `finally` that removes them, and each
 		// such turn piled another four listeners + `onCancel` onto the shared,
 		// long-lived `activeClient`.
+		activeTurnSessionResource = requestSessionResource;
 		activeClient.on('update', onUpdate);
 		activeClient.on('permissionRequest', onPermissionRequest);
 		activeClient.on('browserCheckRequest', onBrowserCheckRequest);
@@ -1841,6 +1855,7 @@ export function activate(context: vscode.ExtensionContext): void {
 				discardSession();
 			}
 		} finally {
+			activeTurnSessionResource = undefined;
 			clearTurnGrants(workspace.cwd, turnScopeId);
 			activeClient.off('update', onUpdate);
 			activeClient.off('permissionRequest', onPermissionRequest);
@@ -1858,6 +1873,24 @@ export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push({ dispose: () => discardSession() });
 
 	context.subscriptions.push(
+		vscode.commands.registerCommand('covexcode.onPermissionLevelChanged', (sessionUri: unknown, level: unknown) => {
+			if (typeof level !== 'string') {
+				return;
+			}
+			const key = typeof sessionUri === 'string' && sessionUri.length > 0
+				? sessionUri
+				: vscode.window.activeChatPanelSessionResource?.toString();
+			if (key) {
+				livePermissionLevelBySession.set(key, level);
+			}
+			const resolved = resolveEffectiveApproval(
+				level,
+				vscode.workspace.getConfiguration('covexcode').get<string>('permissionMode'),
+			);
+			if (resolved.bypassPrompt && (!key || !activeTurnSessionResource || key === activeTurnSessionResource)) {
+				permissionGate.allowAll();
+			}
+		}),
 		vscode.commands.registerCommand('covexcode.togglePermissionMode', async () => {
 			const next = await togglePermissionMode();
 			void vscode.window.showInformationMessage(

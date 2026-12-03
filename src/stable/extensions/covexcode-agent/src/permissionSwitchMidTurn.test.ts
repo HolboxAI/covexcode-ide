@@ -43,3 +43,15 @@ test('switching mode while a prompt is pending cancels pending gate so no orphan
 	const answer = await wait;
 	assert.equal(answer.choice, 'cancelled');
 });
+
+test('switching to bypass while a prompt is pending auto-approves the waiting gate via allowAll()', async () => {
+	const gate = new PermissionGate();
+	const { wait } = gate.create();
+	assert.equal(gate.size, 1);
+
+	gate.allowAll();
+	assert.equal(gate.size, 0);
+
+	const answer = await wait;
+	assert.equal(answer.choice, 'allow');
+});
