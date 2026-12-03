@@ -410,6 +410,28 @@
           "order": 8,
           "markdownDescription": "How often the session asks before running tools. `auto` (default) asks only about destructive actions; `manual` asks about every write and command. Toggle with the `/mode` chat command or **covexcode: Toggle Permission Mode**."
         },
+        "covexcode.conversationDensity": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "comfortable"
+          ],
+          "default": "comfortable",
+          "description": "Controls vertical spacing between chat messages.",
+          "scope": "application"
+        },
+        "covexcode.waitForMcpAuth": {
+          "type": "boolean",
+          "default": false,
+          "description": "Wait for MCP server authentication before starting the agent.",
+          "scope": "application"
+        },
+        "covexcode.syncSkillsForCloud": {
+          "type": "boolean",
+          "default": false,
+          "description": "Sync skills for cloud agents.",
+          "scope": "application"
+        },
         "covexcode.feedback.enabled": {
           "type": "boolean",
           "default": true,

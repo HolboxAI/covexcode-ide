@@ -3359,6 +3359,11 @@ async function ensureCredentials(
 	// same axis the TUI toggles with Shift+Tab. The IDE keeps it in
 	// `covexcode.permissionMode` and relaunches the ACP session on change.
 	overrides.COVEXCODE_TOOLS_APPROVAL = approvalEnvValue(currentPermissionMode());
+	// TODO: Verify in HolboxAI/covexcode whether the ACP runtime reads these env vars.
+	const waitForMcpAuth = config.get<boolean>('waitForMcpAuth', false);
+	const syncSkillsForCloud = config.get<boolean>('syncSkillsForCloud', false);
+	overrides.COVEXCODE_WAIT_FOR_MCP_AUTH = String(waitForMcpAuth);
+	overrides.COVEXCODE_SYNC_SKILLS_FOR_CLOUD = String(syncSkillsForCloud);
 	return overrides;
 }
 

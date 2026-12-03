@@ -2,12 +2,74 @@
  *  Copyright (c) HolboxAI. Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { readAccountStatus, AccountStatus } from './accountLogin';
+import { readAccountStatus } from './accountLogin';
+import { COVEXCODE_MODELS } from './models';
+import {
+	PERMISSION_STORE_RELATIVE_PATH,
+	PermissionStore,
+	parsePermissionStore,
+	serializePermissionStore,
+} from './permissionStore';
+import {
+	getAlwaysPermissionRules,
+	maskApiKey,
+	revokePermissionRuleById,
+} from './settingsHelpers';
+
+const SECRET_API_KEY = 'covexcode.apiKey';
+
+export interface SettingsAccountStatus {
+	readonly email: string | undefined;
+	readonly plan: string | undefined;
+	readonly signedIn: boolean;
+}
+
+export function getCurrentAccountStatus(): SettingsAccountStatus {
+	const status = readAccountStatus();
+	return {
+		email: status.email,
+		plan: status.signedIn ? (status.viaCovexcodeProxy ? 'Covexcode Pro' : 'Connected') : undefined,
+		signedIn: status.signedIn,
+	};
+}
+
+function getWorkspaceRoot(): string | undefined {
+	return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+}
+
+function permissionFilePath(cwd: string): string {
+	return path.join(cwd, PERMISSION_STORE_RELATIVE_PATH);
+}
+
+function loadWorkspacePermissionStore(): PermissionStore {
+	const cwd = getWorkspaceRoot();
+	if (!cwd) {
+		return new PermissionStore([]);
+	}
+	try {
+		const raw = fs.readFileSync(permissionFilePath(cwd), 'utf8');
+		return new PermissionStore(parsePermissionStore(raw).rules);
+	} catch {
+		return new PermissionStore([]);
+	}
+}
+
+function saveWorkspacePermissionStore(store: PermissionStore): void {
+	const cwd = getWorkspaceRoot();
+	if (!cwd) {
+		return;
+	}
+	const file = permissionFilePath(cwd);
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.writeFileSync(file, serializePermissionStore(store.toFile()), 'utf8');
+}
 
 let activeSettingsPanel: vscode.WebviewPanel | undefined;
 
-export function openCovexcodeSettings(_context: vscode.ExtensionContext, initialTab: string = 'general'): void {
+export function openCovexcodeSettings(context: vscode.ExtensionContext, initialTab: string = 'general'): void {
 	if (activeSettingsPanel) {
 		try {
 			activeSettingsPanel.reveal(vscode.ViewColumn.Active);
@@ -32,8 +94,17 @@ export function openCovexcodeSettings(_context: vscode.ExtensionContext, initial
 	activeSettingsPanel = panel;
 	panel.iconPath = new vscode.ThemeIcon('settings-gear');
 
-	const accountStatus = readAccountStatus();
-	panel.webview.html = renderSettingsHtml(accountStatus, initialTab);
+	const accountStatus = getCurrentAccountStatus();
+	panel.webview.html = renderSettingsHtml(accountStatus, initialTab, '');
+	void context.secrets.get(SECRET_API_KEY).then((rawKey: string | undefined) => {
+		const covexcodeCfg = vscode.workspace.getConfiguration('covexcode');
+		void panel.webview.postMessage({
+			type: 'modelsState',
+			currentModel: covexcodeCfg.get<string>('model', ''),
+			currentProvider: covexcodeCfg.get<string>('provider', ''),
+			maskedApiKey: maskApiKey(rawKey),
+		});
+	});
 
 	panel.onDidDispose(() => {
 		if (activeSettingsPanel === panel) {
@@ -41,8 +112,31 @@ export function openCovexcodeSettings(_context: vscode.ExtensionContext, initial
 		}
 	});
 
-	panel.webview.onDidReceiveMessage(async (msg: { command: string; payload?: any }) => {
+	panel.webview.onDidReceiveMessage(async (msg: { command?: string; type?: string; payload?: any; ruleId?: string }) => {
 		try {
+			if (msg.type === 'ready') {
+				await panel.webview.postMessage({
+					type: 'updateAccount',
+					status: getCurrentAccountStatus(),
+				});
+				return;
+			}
+			if (msg.type === 'getPermissionRules') {
+				const store = loadWorkspacePermissionStore();
+				const rules = getAlwaysPermissionRules(store);
+				await panel.webview.postMessage({ type: 'permissionRules', rules });
+				return;
+			}
+			if (msg.type === 'revokePermissionRule' && typeof msg.ruleId === 'string') {
+				const store = loadWorkspacePermissionStore();
+				if (revokePermissionRuleById(store, msg.ruleId)) {
+					saveWorkspacePermissionStore(store);
+				}
+				const rules = getAlwaysPermissionRules(store);
+				await panel.webview.postMessage({ type: 'permissionRules', rules });
+				return;
+			}
+
 			switch (msg.command) {
 				case 'openVSCodeSettings':
 					await vscode.commands.executeCommand('workbench.action.openSettings2');
@@ -58,16 +152,55 @@ export function openCovexcodeSettings(_context: vscode.ExtensionContext, initial
 					break;
 				case 'signIn':
 					await vscode.commands.executeCommand('covexcode.signIn');
-					panel.webview.postMessage({ type: 'updateAccount', status: readAccountStatus() });
+					await panel.webview.postMessage({ type: 'updateAccount', status: getCurrentAccountStatus() });
 					break;
 				case 'signOut':
 					await vscode.commands.executeCommand('covexcode.signOut');
-					panel.webview.postMessage({ type: 'updateAccount', status: readAccountStatus() });
+					await panel.webview.postMessage({ type: 'updateAccount', status: getCurrentAccountStatus() });
 					break;
-				case 'changeProvider':
+				case 'changeProvider': {
 					await vscode.commands.executeCommand('covexcode.changeProvider');
-					panel.webview.postMessage({ type: 'updateAccount', status: readAccountStatus() });
+					await panel.webview.postMessage({ type: 'updateAccount', status: getCurrentAccountStatus() });
+					const covexcodeCfg = vscode.workspace.getConfiguration('covexcode');
+					const rawKey = await context.secrets.get(SECRET_API_KEY);
+					await panel.webview.postMessage({
+						type: 'modelsState',
+						currentModel: covexcodeCfg.get<string>('model', ''),
+						currentProvider: covexcodeCfg.get<string>('provider', ''),
+						maskedApiKey: maskApiKey(rawKey),
+					});
 					break;
+				}
+				case 'updateModel':
+					if (typeof msg.payload?.model === 'string') {
+						await vscode.workspace.getConfiguration('covexcode').update('model', msg.payload.model, vscode.ConfigurationTarget.Global);
+					}
+					break;
+				case 'saveApiKey': {
+					const raw = typeof msg.payload?.apiKey === 'string' ? msg.payload.apiKey.trim() : '';
+					if (raw) {
+						await context.secrets.store(SECRET_API_KEY, raw);
+					}
+					const covexcodeCfg = vscode.workspace.getConfiguration('covexcode');
+					await panel.webview.postMessage({
+						type: 'modelsState',
+						currentModel: covexcodeCfg.get<string>('model', ''),
+						currentProvider: covexcodeCfg.get<string>('provider', ''),
+						maskedApiKey: maskApiKey(await context.secrets.get(SECRET_API_KEY)),
+					});
+					break;
+				}
+				case 'refreshModels': {
+					const covexcodeCfg = vscode.workspace.getConfiguration('covexcode');
+					const rawKey = await context.secrets.get(SECRET_API_KEY);
+					await panel.webview.postMessage({
+						type: 'modelsState',
+						currentModel: covexcodeCfg.get<string>('model', ''),
+						currentProvider: covexcodeCfg.get<string>('provider', ''),
+						maskedApiKey: maskApiKey(rawKey),
+					});
+					break;
+				}
 				case 'updatePermissionMode':
 					if (msg.payload?.mode) {
 						await vscode.workspace.getConfiguration('covexcode').update('permissionMode', msg.payload.mode, vscode.ConfigurationTarget.Global);
@@ -75,14 +208,17 @@ export function openCovexcodeSettings(_context: vscode.ExtensionContext, initial
 					break;
 				case 'updateConversationDensity':
 					if (msg.payload?.density) {
+						// TODO: Chat UI is Code-OSS core workbench DOM (chat.css / chatWidget.ts), not an extension webview;
+						// a core workbench patch is needed to apply [data-density="compact"] to .interactive-item-container.
 						await vscode.workspace.getConfiguration('covexcode').update('conversationDensity', msg.payload.density, vscode.ConfigurationTarget.Global);
 					}
 					break;
-				case 'toggleStatusBar':
+				case 'toggleStatusBar': {
 					const statusConfig = vscode.workspace.getConfiguration('workbench');
 					const currentStatus = statusConfig.get<boolean>('statusBar.visible', true);
 					await statusConfig.update('statusBar.visible', !currentStatus, vscode.ConfigurationTarget.Global);
 					break;
+				}
 				case 'toggleTitleBar': {
 					const cfg = vscode.workspace.getConfiguration('window');
 					const current = cfg.get<string>('titleBarStyle', 'custom');
@@ -105,12 +241,38 @@ export function openCovexcodeSettings(_context: vscode.ExtensionContext, initial
 	});
 }
 
-function renderSettingsHtml(account: AccountStatus, initialTab: string): string {
-	const currentPermMode = vscode.workspace.getConfiguration('covexcode').get<string>('permissionMode', 'auto');
-	const currentDensity = vscode.workspace.getConfiguration('covexcode').get<string>('conversationDensity', 'detailed');
-	const email = account.email || 'krish@holbox.ai';
-	const plan = account.signedIn ? 'Pro Plan' : 'Free Plan';
-	const initialInitial = email.charAt(0).toUpperCase();
+function renderSettingsHtml(account: SettingsAccountStatus, initialTab: string, maskedApiKey: string): string {
+	const covexcodeCfg = vscode.workspace.getConfiguration('covexcode');
+	const workbenchCfg = vscode.workspace.getConfiguration('workbench');
+	const windowCfg = vscode.workspace.getConfiguration('window');
+
+	const currentPermMode = covexcodeCfg.get<string>('permissionMode', 'auto');
+	const conversationDensity = covexcodeCfg.get<string>('conversationDensity', 'comfortable');
+	const statusBarVisible = workbenchCfg.get<boolean>('statusBar.visible', true);
+	const waitForMcpAuth = covexcodeCfg.get<boolean>('waitForMcpAuth', false);
+	const syncSkillsForCloud = covexcodeCfg.get<boolean>('syncSkillsForCloud', false);
+	const titleBarCustom = windowCfg.get<string>('titleBarStyle', 'custom') === 'custom';
+	const inlineEnabled = covexcodeCfg.get<boolean>('inlineCompletionEnabled', true);
+	const openLocalhostLinks = workbenchCfg.get<boolean>('browser.openLocalhostLinks', true);
+	const feedbackEnabled = covexcodeCfg.get<boolean>('feedback.enabled', true);
+	const feedbackEndpoint = covexcodeCfg.get<string>('feedback.endpoint', 'https://covexcode.com/api/feedback');
+	const currentModel = covexcodeCfg.get<string>('model', '');
+	const currentProvider = covexcodeCfg.get<string>('provider', '');
+
+	const modelsJson = JSON.stringify(
+		COVEXCODE_MODELS.filter(m => m.isUserSelectable !== false).map(m => ({
+			id: m.id,
+			name: m.name,
+			provider: m.provider,
+			detail: m.detail,
+			isBYOK: m.isBYOK,
+			enabled: true,
+		}))
+	);
+
+	const email = account.email ?? 'Not signed in';
+	const plan = account.plan ?? '';
+	const initialInitial = (account.email ? account.email.charAt(0) : '?').toUpperCase();
 
 	return `<!DOCTYPE html>
 <html lang="en">
@@ -823,10 +985,10 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 <div class="sidebar">
 	<!-- Account info at top -->
 	<div class="account-header">
-		<div class="account-avatar">${initialInitial}</div>
+		<div class="account-avatar" id="account-avatar">${initialInitial}</div>
 		<div class="account-info">
-			<span class="account-email">${escapeHtml(email)}</span>
-			<span class="account-plan">${escapeHtml(plan)}</span>
+			<span class="account-email" id="account-email">${escapeHtml(email)}</span>
+			<span class="account-plan" id="account-plan">${escapeHtml(plan)}</span>
 		</div>
 	</div>
 
@@ -946,7 +1108,7 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 					<div class="row-desc">Manage your account and billing</div>
 				</div>
 				<div class="row-ctrl">
-					<button class="btn btn-secondary" onclick="runCommand('signIn')">Open <span class="btn-external-indicator">↗</span></button>
+					<button class="btn btn-secondary" id="sign-in-btn" style="${account.signedIn ? 'display:none;' : ''}" onclick="runCommand('signIn')">Sign In <span class="btn-external-indicator">↗</span></button>
 				</div>
 			</div>
 
@@ -1044,8 +1206,8 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 					</div>
 					<div class="row-ctrl">
 						<select class="dropdown" onchange="updateDensity(this.value)">
-							<option value="detailed" ${currentDensity === 'detailed' ? 'selected' : ''}>Detailed</option>
-							<option value="compact" ${currentDensity === 'compact' ? 'selected' : ''}>Compact</option>
+							<option value="comfortable" ${conversationDensity === 'comfortable' || conversationDensity === 'detailed' ? 'selected' : ''}>Comfortable</option>
+							<option value="compact" ${conversationDensity === 'compact' ? 'selected' : ''}>Compact</option>
 						</select>
 					</div>
 				</div>
@@ -1053,11 +1215,11 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 				<div class="row-card">
 					<div class="row-info">
 						<div class="row-title">Title Bar</div>
-						<div class="row-desc">Show title bar in agent layout</div>
+						<div class="row-desc">Use custom title bar style</div>
 					</div>
 					<div class="row-ctrl">
 						<label class="switch">
-							<input type="checkbox" checked onchange="runCommand('toggleTitleBar')">
+							<input type="checkbox" ${titleBarCustom ? 'checked' : ''} onchange="runCommand('toggleTitleBar')">
 							<span class="switch-slider"></span>
 						</label>
 					</div>
@@ -1070,7 +1232,7 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 					</div>
 					<div class="row-ctrl">
 						<label class="switch">
-							<input type="checkbox" checked onchange="runCommand('toggleStatusBar')">
+							<input type="checkbox" ${statusBarVisible ? 'checked' : ''} onchange="runCommand('toggleStatusBar')">
 							<span class="switch-slider"></span>
 						</label>
 					</div>
@@ -1188,13 +1350,24 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 			<div class="card-stack">
 				<div class="row-card">
 					<div class="row-info">
-						<div class="row-title">✓ Data Sharing Enabled</div>
-						<div class="row-desc">Your codebase, prompts, edits and other usage data will be stored and trained on by Covexcode to improve the product.</div>
+						<div class="row-title">Enable Feedback</div>
+						<div class="row-desc">Enable feedback features (reject feedback and /feedback command).</div>
 					</div>
 					<div class="row-ctrl">
-						<select class="dropdown">
-							<option selected>Configure</option>
-						</select>
+						<label class="switch">
+							<input type="checkbox" id="feedback-enabled-toggle" ${feedbackEnabled ? 'checked' : ''} onchange="toggleFeedbackEnabled(this.checked)">
+							<span class="switch-slider"></span>
+						</label>
+					</div>
+				</div>
+
+				<div class="row-card" id="feedback-endpoint-row" style="${feedbackEnabled ? '' : 'display:none;'}">
+					<div class="row-info">
+						<div class="row-title">Feedback Endpoint (optional)</div>
+						<div class="row-desc">Endpoint URL for submitting feedback.</div>
+					</div>
+					<div class="row-ctrl">
+						<input type="text" class="search-input" style="width: 240px;" value="${escapeHtml(feedbackEndpoint)}" placeholder="https://covexcode.com/api/feedback" onchange="runCommand('updateSetting', { key: 'covexcode.feedback.endpoint', val: this.value })">
 					</div>
 				</div>
 			</div>
@@ -1202,7 +1375,7 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 
 		<!-- Log Out -->
 		<div>
-			<button class="btn btn-secondary" onclick="runCommand('signOut')">Log Out</button>
+			<button class="btn btn-secondary" id="sign-out-btn" style="${account.signedIn ? '' : 'display:none;'}" onclick="runCommand('signOut')">Log Out</button>
 		</div>
 	</div>
 
@@ -1249,7 +1422,7 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 				</div>
 				<div class="row-ctrl">
 					<label class="switch">
-						<input type="checkbox" checked onchange="runCommand('updateSetting', { key: 'covexcode.waitForMcpAuth', val: this.checked })">
+						<input type="checkbox" ${waitForMcpAuth ? 'checked' : ''} onchange="runCommand('updateSetting', { key: 'covexcode.waitForMcpAuth', val: this.checked })">
 						<span class="switch-slider"></span>
 					</label>
 				</div>
@@ -1262,7 +1435,7 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 				</div>
 				<div class="row-ctrl">
 					<label class="switch">
-						<input type="checkbox" checked onchange="runCommand('updateSetting', { key: 'covexcode.syncSkillsForCloud', val: this.checked })">
+						<input type="checkbox" ${syncSkillsForCloud ? 'checked' : ''} onchange="runCommand('updateSetting', { key: 'covexcode.syncSkillsForCloud', val: this.checked })">
 						<span class="switch-slider"></span>
 					</label>
 				</div>
@@ -1440,13 +1613,18 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 					</div>
 				</div>
 
-				<div class="row-card" style="align-items: flex-start;">
-					<div class="row-info">
-						<div class="row-title">Allowlist Options</div>
-						<div class="row-desc">You can configure Shell, MCP, Fetch, and Read allowlists for Auto mode. However, Auto works well without these.</div>
+				<div class="row-card" style="flex-direction: column; align-items: stretch; gap: 10px;">
+					<div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer;" onclick="toggleAllowlist()">
+						<div class="row-info">
+							<div class="row-title">Allowlist Options</div>
+							<div class="row-desc">Manage saved always-allowed / denied permission rules from .covexcode/permissions.json.</div>
+						</div>
+						<div class="row-ctrl">
+							<span id="allowlist-chevron" style="cursor: pointer; color: var(--text-desc); font-size: 13px;">⌄</span>
+						</div>
 					</div>
-					<div class="row-ctrl">
-						<span style="cursor: pointer; color: var(--text-desc); font-size: 13px;">⌄</span>
+					<div id="allowlist-panel" style="display: none; border-top: 1px solid var(--border-subtle); padding-top: 10px;">
+						<div id="allowlist-rules-list" class="row-desc">Loading...</div>
 					</div>
 				</div>
 			</div>
@@ -1683,197 +1861,53 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 			</div>
 		</div>
 
-		<!-- Model List with Search & Toggles -->
+		<!-- Provider, Current Model & API Key -->
+		<div class="section-group">
+			<div class="section-header-label">Active Configuration</div>
+			<div class="card-stack">
+				<div class="row-card">
+					<div class="row-info">
+						<div class="row-title">Current Model</div>
+						<div class="row-desc">Model selected for Covexcode chat and inline edits</div>
+					</div>
+					<div class="row-ctrl">
+						<select class="dropdown" id="current-model-select" onchange="runCommand('updateModel', { model: this.value })"></select>
+					</div>
+				</div>
+
+				<div class="row-card">
+					<div class="row-info">
+						<div class="row-title">Provider</div>
+						<div class="row-desc" id="current-provider-desc">${escapeHtml(currentProvider ? `Active provider: ${currentProvider}` : 'Configure provider, endpoint, and model')}</div>
+					</div>
+					<div class="row-ctrl">
+						<button class="btn btn-secondary" onclick="runCommand('changeProvider')">Change Provider</button>
+					</div>
+				</div>
+
+				<div class="row-card">
+					<div class="row-info">
+						<div class="row-title">API Key</div>
+						<div class="row-desc" id="api-key-status">${escapeHtml(maskedApiKey ? `Stored key: ${maskedApiKey}` : 'No API key stored (optional for included credits)')}</div>
+					</div>
+					<div class="row-ctrl" style="display:flex; gap:8px; align-items:center;">
+						<input type="password" id="api-key-input" class="search-input" style="width: 180px;" placeholder="${escapeHtml(maskedApiKey || 'Enter API key')}">
+						<button class="btn btn-secondary" onclick="saveApiKeyInput()">Save</button>
+					</div>
+				</div>
+			</div>
+		</div>
+
+		<!-- Model List with Search & Refresh -->
 		<div class="section-group" style="margin-top: 24px;">
 			<div class="model-search-bar">
 				<input type="text" placeholder="Add or search model" oninput="filterModelToggles(this.value)">
-				<button class="model-refresh-btn" title="Refresh Models">
+				<button class="model-refresh-btn" title="Refresh Models" onclick="runCommand('refreshModels')">
 					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>
 				</button>
 			</div>
 
-			<div class="card-stack" style="background:#181818; border: 1px solid var(--border-subtle); border-radius: 8px; overflow: hidden; gap: 0;">
-				<div class="model-toggle-row">
-					<span class="model-name">Grok 4.7</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Grok 4.6</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Composer 2.5</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Opus 5.5</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Opus 4.8</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Gemini 4 Neon</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Gemini 4 Carbon</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Muse Wonder</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">GPT-5.6 Sol</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">GPT-5.5</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Fable 5.2</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Fable 5.1</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Fable 5</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Grok 4.5</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Gemini 3.8 Flash</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Muse Spark 1.3</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">GPT-5.6 Terra</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Sonnet 5.5</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Sonnet 5</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Sonnet 4.6</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Codex 5.3</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Opus 4.7</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">GPT-5.4</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Opus 4.6</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Opus 4.5</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">GPT-5.2</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">GPT-5.6 Luna</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Gemini 3.1 Pro</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">GPT-5.4 Mini</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">GPT-5.4 Nano</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Haiku 4.5</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Sonnet 4.5</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">GPT-5.1</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Gemini 3 Flash</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Gemini 3.5 Flash</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Sonnet 4</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">GPT-5 Mini</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Gemini 2.5 Flash</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Kimi K3</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Kimi K2.7 Code</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">GLM 5.2</span>
-					<label class="switch"><input type="checkbox" checked><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Claude Opus 5</span>
-					<label class="switch"><input type="checkbox"><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Gemini 4 Hydrogen</span>
-					<label class="switch"><input type="checkbox"><span class="switch-slider"></span></label>
-				</div>
-				<div class="model-toggle-row">
-					<span class="model-name">Gemini 4 Argon</span>
-					<label class="switch"><input type="checkbox"><span class="switch-slider"></span></label>
-				</div>
-			</div>
-
-			<div style="margin-top: 14px;">
-				<a href="#" class="link-span" style="font-size: 13px;" onclick="return false;">View All Models</a>
-			</div>
+			<div id="model-list-container" class="card-stack" style="background:#181818; border: 1px solid var(--border-subtle); border-radius: 8px; overflow: hidden; gap: 0;"></div>
 		</div>
 	</div>
 
@@ -2101,7 +2135,7 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 				</div>
 				<div class="row-ctrl">
 					<label class="switch">
-						<input type="checkbox" checked>
+						<input type="checkbox" ${openLocalhostLinks ? 'checked' : ''} onchange="runCommand('updateSetting', { key: 'workbench.browser.openLocalhostLinks', val: this.checked })">
 						<span class="switch-slider"></span>
 					</label>
 				</div>
@@ -2124,7 +2158,7 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 					</div>
 					<div class="row-ctrl">
 						<label class="switch">
-							<input type="checkbox" checked>
+							<input type="checkbox" ${inlineEnabled ? 'checked' : ''} onchange="runCommand('updateSetting', { key: 'covexcode.inlineCompletionEnabled', val: this.checked })">
 							<span class="switch-slider"></span>
 						</label>
 					</div>
@@ -2297,6 +2331,20 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 
 <script>
 	const vscode = acquireVsCodeApi();
+	const MODELS = ${modelsJson};
+	let activeModel = ${JSON.stringify(currentModel)};
+	let activeProvider = ${JSON.stringify(currentProvider)};
+	let activeMaskedKey = ${JSON.stringify(maskedApiKey)};
+	let allowlistExpanded = false;
+
+	function escapeHtmlClient(str) {
+		return String(str ?? '')
+			.replace(/&/g, '&amp;')
+			.replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;')
+			.replace(/"/g, '&quot;')
+			.replace(/'/g, '&#39;');
+	}
 
 	function runCommand(command, payload) {
 		vscode.postMessage({ command, payload });
@@ -2329,6 +2377,111 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 		runCommand('updateConversationDensity', { density });
 	}
 
+	function toggleFeedbackEnabled(enabled) {
+		runCommand('updateSetting', { key: 'covexcode.feedback.enabled', val: enabled });
+		const row = document.getElementById('feedback-endpoint-row');
+		if (row) {
+			row.style.display = enabled ? '' : 'none';
+		}
+	}
+
+	function saveApiKeyInput() {
+		const input = document.getElementById('api-key-input');
+		if (input && input.value.trim()) {
+			runCommand('saveApiKey', { apiKey: input.value.trim() });
+			input.value = '';
+		}
+	}
+
+	function renderModels() {
+		const selectEl = document.getElementById('current-model-select');
+		if (selectEl) {
+			selectEl.innerHTML = MODELS.map(m => {
+				const selected = m.id === activeModel ? 'selected' : '';
+				return '<option value="' + escapeHtmlClient(m.id) + '" ' + selected + '>' + escapeHtmlClient(m.name) + '</option>';
+			}).join('');
+		}
+
+		const providerDesc = document.getElementById('current-provider-desc');
+		if (providerDesc) {
+			providerDesc.textContent = activeProvider
+				? 'Active provider: ' + activeProvider
+				: 'Configure provider, endpoint, and model';
+		}
+
+		const keyStatus = document.getElementById('api-key-status');
+		const keyInput = document.getElementById('api-key-input');
+		if (keyStatus) {
+			keyStatus.textContent = activeMaskedKey
+				? 'Stored key: ' + activeMaskedKey
+				: 'No API key stored (optional for included credits)';
+		}
+		if (keyInput) {
+			keyInput.placeholder = activeMaskedKey || 'Enter API key';
+		}
+
+		const listEl = document.getElementById('model-list-container');
+		if (listEl) {
+			listEl.innerHTML = MODELS.map(m => {
+				const isSelected = m.id === activeModel;
+				return '<div class="model-toggle-row">'
+					+ '<div><span class="model-name">' + escapeHtmlClient(m.name) + '</span>'
+					+ '<div class="row-desc" style="font-size:11px;">' + escapeHtmlClient(m.provider + (m.detail ? ' · ' + m.detail : '')) + '</div></div>'
+					+ '<button class="btn btn-secondary" data-model-id="' + escapeHtmlClient(m.id) + '" onclick="selectModelFromList(this.getAttribute(\\'data-model-id\\'))">'
+					+ (isSelected ? 'Selected' : 'Use')
+					+ '</button>'
+					+ '</div>';
+			}).join('');
+		}
+	}
+
+	function selectModelFromList(modelId) {
+		activeModel = modelId;
+		runCommand('updateModel', { model: modelId });
+		renderModels();
+	}
+
+	function toggleAllowlist() {
+		allowlistExpanded = !allowlistExpanded;
+		const panel = document.getElementById('allowlist-panel');
+		const chevron = document.getElementById('allowlist-chevron');
+		if (panel) {
+			panel.style.display = allowlistExpanded ? 'block' : 'none';
+		}
+		if (chevron) {
+			chevron.textContent = allowlistExpanded ? '⌃' : '⌄';
+		}
+		if (allowlistExpanded) {
+			vscode.postMessage({ type: 'getPermissionRules' });
+		}
+	}
+
+	function renderPermissionRules(rules) {
+		const container = document.getElementById('allowlist-rules-list');
+		if (!container) {
+			return;
+		}
+		if (!rules || rules.length === 0) {
+			container.innerHTML = '<div class="row-desc">No saved permissions.</div>';
+			return;
+		}
+		container.innerHTML = rules.map(rule => {
+			const dateStr = rule.createdAt ? String(rule.createdAt).slice(0, 10) : '';
+			return '<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--border-subtle); gap:8px;">'
+				+ '<div style="font-size:12px; color:var(--text-body); overflow:hidden; text-overflow:ellipsis;">'
+				+ '<strong>' + escapeHtmlClient(rule.kind) + '</strong> | '
+				+ '<code>' + escapeHtmlClient(rule.pattern) + '</code> | '
+				+ '<span style="color:var(--text-desc);">' + escapeHtmlClient(dateStr) + '</span>'
+				+ '</div>'
+				+ '<button class="btn btn-secondary" data-rule-id="' + escapeHtmlClient(rule.id) + '" onclick="revokePermissionRule(this.getAttribute(\\'data-rule-id\\'))">Revoke</button>'
+				+ '</div>';
+		}).join('');
+	}
+
+	function revokePermissionRule(ruleId) {
+		vscode.postMessage({ type: 'revokePermissionRule', ruleId });
+	}
+
 	function filterSettings(query) {
 		query = query.toLowerCase().trim();
 		document.querySelectorAll('.row-card').forEach(card => {
@@ -2347,10 +2500,48 @@ function renderSettingsHtml(account: AccountStatus, initialTab: string): string 
 
 	window.addEventListener('message', event => {
 		const msg = event.data;
-		if (msg.type === 'switchTab') {
-			switchTab(msg.tab);
+		switch (msg.type) {
+			case 'switchTab':
+				switchTab(msg.tab);
+				break;
+			case 'updateAccount': {
+				const { email, plan, signedIn } = msg.status ?? {};
+				const emailEl = document.getElementById('account-email');
+				const planEl = document.getElementById('account-plan');
+				const avatarEl = document.getElementById('account-avatar');
+				const signInBtn = document.getElementById('sign-in-btn');
+				const signOutBtn = document.getElementById('sign-out-btn');
+				if (emailEl) {
+					emailEl.textContent = email ?? 'Not signed in';
+				}
+				if (planEl) {
+					planEl.textContent = plan ?? '';
+				}
+				if (avatarEl) {
+					avatarEl.textContent = (email ? email.charAt(0) : '?').toUpperCase();
+				}
+				if (signInBtn) {
+					signInBtn.style.display = signedIn ? 'none' : '';
+				}
+				if (signOutBtn) {
+					signOutBtn.style.display = signedIn ? '' : 'none';
+				}
+				break;
+			}
+			case 'modelsState':
+				activeModel = msg.currentModel ?? activeModel;
+				activeProvider = msg.currentProvider ?? activeProvider;
+				activeMaskedKey = msg.maskedApiKey ?? activeMaskedKey;
+				renderModels();
+				break;
+			case 'permissionRules':
+				renderPermissionRules(msg.rules);
+				break;
 		}
 	});
+
+	renderModels();
+	vscode.postMessage({ type: 'ready' });
 </script>
 
 </body>
