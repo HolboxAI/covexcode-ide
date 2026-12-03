@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { currentAgentStateDir } from './agent/stateDir';
+import { cachedClientSession, warmClientSession } from './clientSession';
 import {
 	buildCompletionRequest,
 	extractContext,
@@ -68,7 +69,12 @@ export function registerInlineCompletion(context: vscode.ExtensionContext): vsco
 			const offset = document.offsetAt(position);
 			const { prefix, suffix } = extractContext(text, offset, MAX_PREFIX_CHARS, MAX_SUFFIX_CHARS);
 
-			const request = buildCompletionRequest(endpoint, model, apiKey, document.uri.fsPath, document.languageId, prefix, suffix);
+			// The session JWT is fetched in the background, never awaited here: a
+			// completion must not wait on covexcode.com. The next keystroke finds
+			// it cached.
+			const session = cachedClientSession(endpoint);
+			warmClientSession(endpoint);
+			const request = buildCompletionRequest(endpoint, model, apiKey, document.uri.fsPath, document.languageId, prefix, suffix, session);
 
 			const controller = new AbortController();
 			const onCancel = token.onCancellationRequested(() => controller.abort());

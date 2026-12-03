@@ -144,14 +144,23 @@ export function buildCompletionRequest(
 	languageId: string,
 	prefix: string,
 	suffix: string,
+	/**
+	 * Site-issued client-session JWT for the proxy, when the provider has one
+	 * cached. The proxy only requires it for strict keys; legacy keys ignore it.
+	 */
+	session?: string,
 ): CompletionRequest {
 	const { system, user } = buildCompletionMessages(filePath, languageId, prefix, suffix);
+	const headers: Record<string, string> = {
+		'Content-Type': 'application/json',
+		Authorization: `Bearer ${apiKey}`,
+	};
+	if (session) {
+		headers['X-Covexcode-Session'] = session;
+	}
 	return {
 		url: chatCompletionsUrl(endpoint),
-		headers: {
-			'Content-Type': 'application/json',
-			Authorization: `Bearer ${apiKey}`,
-		},
+		headers,
 		body: {
 			model,
 			messages: [

@@ -50,6 +50,15 @@ test('buildCompletionRequest sends a chat-completions-shaped body with bearer au
 	assert.equal(req.body.reasoning_effort, 'none');
 });
 
+test('buildCompletionRequest attaches the client-session header when present', () => {
+	const req = buildCompletionRequest('https://llm.covexcode.com/v1', 'deepseek-chat', 'bx-live-key', '/src/a.ts', 'ts', 'pre', 'suf', 'jwt-123');
+	assert.equal(req.headers['X-Covexcode-Session'], 'jwt-123');
+	assert.equal(req.headers.Authorization, 'Bearer bx-live-key');
+
+	const plain = buildCompletionRequest('https://api.example.com', 'deepseek-chat', 'sk-key', '/src/a.ts', 'ts', 'pre', 'suf');
+	assert.equal(plain.headers['X-Covexcode-Session'], undefined);
+});
+
 test('parseCompletionResponse strips fences and stray fence lines', () => {
 	assert.equal(parseCompletionResponse('  just code  '), 'just code');
 	assert.equal(parseCompletionResponse('```python\nx = 1\n```'), 'x = 1');
