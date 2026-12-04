@@ -1,9 +1,9 @@
 {
-  "url": "https://covexcode.com/updates/Covexcode-darwin-arm64-1.126.3.530.zip",
-  "name": "1.126.3.530",
-  "version": "730ecc4232693411431c4e4233cf004c74f5925c",
-  "productVersion": "1.126.3.530",
-  "hash": "7a39b0239cf0a53bf13ccec72a9b9abbbe92c62e",
-  "timestamp": "1796311800444",
-  "sha256hash": "09974cad5bb671ca02d5742a542625b92afdc9bdb8a351049f4b50bb31104d92"
+  "url": "https://github.com/HolboxAI/covexcode-ide/releases/download/1.126.3.536/Covexcode-darwin-arm64-1.126.3.536.zip",
+  "name": "1.126.3.536",
+  "version": "61f1e3187dcc3ebef529df5e81c2342a7dae1c1a",
+  "productVersion": "1.126.3.536",
+  "hash": "058987ef94406bc75eba6558e3913fe0381fd00a",
+  "timestamp": "1796393033406",
+  "sha256hash": "74ed3edd4c916809ef12e87dec80c590ac07760ead84212efb89225915481124"
 }
