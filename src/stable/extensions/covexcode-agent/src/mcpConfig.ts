@@ -288,7 +288,7 @@ function parseServer(
 
 /**
  * Parses an MCP config document. Accepts either `{ "mcpServers": { ... } }`
- * (the convention used by Claude Code, Cursor and VS Code) or a bare
+ * (the convention used by Claude Code and VS Code) or a bare
  * `{ "name": { ... } }` map. Never throws: arbitrary user JSON is an input here,
  * so every failure is a diagnostic instead.
  */

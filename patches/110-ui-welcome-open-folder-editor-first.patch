@@ -10,7 +10,7 @@ index bea01c2a..57260c55 100644
 -			? { icon: Codicon.folderOpened, label: localize('openRecent', "Open Recent..."), command: 'workbench.action.openRecent' }
 -			: { icon: Codicon.folderOpened, label: localize('openFolder', "Open Folder..."), command: 'workbench.action.files.openFolder' };
 +		// covexcode-ide: "Open Folder" is always visible rather than swapped for
-+		// "Open Recent" once the user has any history. Both Cursor and Google
++		// "Open Recent" once the user has any history. Both leading AI editors and Google
 +		// took real user backlash for making the escape hatch out of an
 +		// AI-first landing non-obviously-reversible -- the direct
 +		// workbench.action.files.openFolder path stays one click away no

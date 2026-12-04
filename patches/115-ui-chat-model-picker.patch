@@ -25,7 +25,7 @@ index b16728b..e741202 100644
  	} else {
 -		// Flat list: auto first, then all models sorted alphabetically
 -		const autoModel = models.find(m => isAutoModel(m));
-+		// covexcode-ide: Order models like Cursor:
++		// covexcode-ide: Order models by preference:
 +		// 1. Included models (DeepSeek Pro, DeepSeek Flash)
 +		// 2. Auto
 +		// 3. Separator: Use with API Key (BYOK)

@@ -27,9 +27,9 @@ diff --git a/src/vs/workbench/contrib/chat/browser/widget/media/chat.css b/src/v
  }
 +
 +/*
-+ * covexcode-ide: Cursor/Antigravity style buttons for agent permission decisions.
++ * covexcode-ide: compact style buttons for agent permission decisions.
 + * Minimal, unboxed inline actions that smoothly reveal a subtle neutral box on hover.
-+ * Zero bulging/scaling, no loud colors, matching Cursor's flat refined aesthetic.
++ * Zero bulging/scaling, no loud colors, matching a flat, refined aesthetic.
 + * Supports both data-href (VS Code sanitized DOM) and standard href.
 + */
 +
@@ -62,7 +62,7 @@ diff --git a/src/vs/workbench/contrib/chat/browser/widget/media/chat.css b/src/v
 +	user-select: none !important;
 +}
 +
-+/* Base button: completely unboxed initially, smooth neutral Cursor action */
++/* Base button: completely unboxed initially, smooth neutral action */
 +.interactive-session a[data-href*="permission.respond"],
 +.interactive-session a[data-href*="permission.respondAlways"],
 +.interactive-session a[href*="permission.respond"],
