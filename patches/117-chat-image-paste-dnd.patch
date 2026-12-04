@@ -80,7 +80,7 @@ diff --git a/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts
  		}));
  
 +		// covexcode-ide: Paste images from clipboard → attach as square thumbnail chips.
-+		// Mirrors the Cursor / Antigravity UX: Cmd+V (macOS) / Ctrl+V (Win/Linux) with
++		// Mirrors the chat-first editor UX: Cmd+V (macOS) / Ctrl+V (Win/Linux) with
 +		// an image on the clipboard stages it in the attachment bar instead of inserting
 +		// raw bytes into the text editor.  Text pastes fall through unmodified.
 +		this._register(dom.addDisposableListener(this._inputEditorElement, 'paste', async (e: ClipboardEvent) => {
@@ -132,7 +132,7 @@ diff --git a/src/vs/workbench/contrib/chat/browser/widget/media/chat.css b/src/v
  .interactive-session a[data-href*="permission"]:focus-visible,
 +
 +/*
-+ * covexcode-ide: Cursor/Antigravity-style 56 × 56 px square image thumbnail chips
++ * covexcode-ide: 56 × 56 px square image thumbnail chips
 + * in the chat INPUT staging area (above the text box).  Images pasted with
 + * Cmd+V / Ctrl+V or drag-dropped show as object-fit: cover square cards with a
 + * hoverable ✕ remove button in the top-right corner.

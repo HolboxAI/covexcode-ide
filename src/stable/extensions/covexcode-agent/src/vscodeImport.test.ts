@@ -237,7 +237,7 @@ test('mergeKeybindings() dedupes by key+command and keeps destination first', ()
 	]);
 });
 
-test('the known-install catalog covers VS Code and Cursor', () => {
+test('the known-install catalog covers VS Code and compatible editors', () => {
 	const ids = KNOWN_SOURCE_INSTALLS.map(i => i.id);
 	assert.ok(ids.includes('vscode'));
 	assert.ok(ids.includes('cursor'));

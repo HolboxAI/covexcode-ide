@@ -9,8 +9,8 @@
  * directory (isolated from the CLI by default; see `agent/stateDir.ts`).
  *
  * Deep-link return (`covexcode://`) is not required: the IDE stays open and
- * finishes as soon as the browser approval lands, which is the Cursor /
- * Antigravity “Settings → Profile → browser → back in the app” experience.
+ * finishes as soon as the browser approval lands, which is the
+ * “Settings → Profile → browser → back in the app” experience.
  */
 
 import * as fs from 'node:fs';

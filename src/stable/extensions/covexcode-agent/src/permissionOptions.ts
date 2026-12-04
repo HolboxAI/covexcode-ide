@@ -1,7 +1,7 @@
 /**
  * The choices offered when the agent needs permission to act.
  *
- * Mirrors the four-way prompt Cursor and Claude Code put in front of you --
+ * Mirrors the four-way prompt Claude Code puts in front of you --
  * "Allow once" / "Allow always" / "Deny once" / "Deny always" -- rather than a
  * plain yes/no. The "always" choices are what make the permission store grow
  * incrementally over a session: `permissionStore.ts` holds the rules they leave

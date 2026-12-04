@@ -7,7 +7,7 @@ index b783ac1..bf36c2f 100644
  // ------ Corner Radii
  
 +// covexcode-ide: bumped a couple of px across the board (upstream's own
-+// values noted in comments) for a softer, more "Linear/Cursor-style"
++// values noted in comments) for a softer, more "Linear-style"
 +// geometric feel -- this is a single, systemic lever: 85 CSS files already
 +// read these via var(--vscode-cornerRadius-*), including the chat
 +// widget/input surfaces that are covexcode's primary UI, so retuning it here
