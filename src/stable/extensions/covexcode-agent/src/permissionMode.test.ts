@@ -11,6 +11,7 @@ import {
 	cyclePermissionMode,
 	permissionModeFromSetting,
 	permissionModeMarkdown,
+	resolveEffectiveApproval,
 } from './permissionMode';
 
 test('permissionModeFromSetting defaults to auto and only honours "manual"', () => {
@@ -35,4 +36,35 @@ test('permissionModeMarkdown announces the mode and the way back', () => {
 	assert.match(permissionModeMarkdown('manual'), /MANUAL/);
 	assert.match(permissionModeMarkdown('manual'), /\/mode/);
 	assert.match(permissionModeMarkdown('auto'), /AUTO/);
+});
+
+test('resolveEffectiveApproval maps autoApprove/autopilot to 0 + bypassPrompt=true regardless of setting', () => {
+	assert.deepEqual(resolveEffectiveApproval('autoApprove', 'manual'), {
+		mode: 'auto',
+		envValue: '0',
+		bypassPrompt: true,
+	});
+	assert.deepEqual(resolveEffectiveApproval('autopilot', 'manual'), {
+		mode: 'auto',
+		envValue: '0',
+		bypassPrompt: true,
+	});
+});
+
+test('resolveEffectiveApproval falls back to configured permissionMode when default or undefined', () => {
+	assert.deepEqual(resolveEffectiveApproval('default', 'auto'), {
+		mode: 'auto',
+		envValue: 'destructive',
+		bypassPrompt: false,
+	});
+	assert.deepEqual(resolveEffectiveApproval('default', 'manual'), {
+		mode: 'manual',
+		envValue: 'always',
+		bypassPrompt: false,
+	});
+	assert.deepEqual(resolveEffectiveApproval(undefined, 'manual'), {
+		mode: 'manual',
+		envValue: 'always',
+		bypassPrompt: false,
+	});
 });

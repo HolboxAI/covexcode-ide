@@ -19,6 +19,7 @@ import {
 	type PublishedReviewState,
 } from './reviewController';
 import { InlineDiffManager } from './inlineDiffManager';
+import { PreEditSnapshotStore } from './preEditSnapshotStore';
 import {
 	PERMISSION_STORE_RELATIVE_PATH,
 	PermissionStore,
@@ -111,7 +112,15 @@ import { describeError, describeStartupFailure, AcpUnsupportedError } from './st
 import { createTurnUsage, TurnUsage } from './turnUsage';
 import { createSessionUsage, sessionUsageFootnote, SessionUsage } from './sessionUsage';
 import { stopReasonNote } from './stopReason';
-import { approvalEnvValue, cyclePermissionMode, permissionModeDescription, permissionModeFromSetting, permissionModeMarkdown, type PermissionMode } from './permissionMode';
+import {
+	approvalEnvValue,
+	cyclePermissionMode,
+	permissionModeDescription,
+	permissionModeFromSetting,
+	permissionModeMarkdown,
+	resolveEffectiveApproval,
+	type PermissionMode,
+} from './permissionMode';
 import { doctorMarkdown, helpMarkdown, type DoctorFacts } from './slashCommands';
 import { eventErrorMarkdown, eventStatusMarkdown, eventUrl, type EventStatus } from './eventAllowance';
 import {
@@ -445,6 +454,13 @@ export function activate(context: vscode.ExtensionContext): void {
 
 	const reviewDiffProvider = createReviewDiffContentProvider();
 	const inlineDiffManager = new InlineDiffManager();
+	const preEditSnapshotStore = new PreEditSnapshotStore({
+		getWorkspaceRoots: () => (vscode.workspace.workspaceFolders ?? []).map(f => f.uri.fsPath),
+		getWorkspaceState: <T>(key: string) => context.workspaceState.get<T>(key),
+		updateWorkspaceState: async (key: string, value: unknown) => {
+			await context.workspaceState.update(key, value);
+		},
+	});
 	context.subscriptions.push(
 		inlineDiffManager,
 		reviewDiffProvider,
@@ -561,16 +577,28 @@ export function activate(context: vscode.ExtensionContext): void {
 		publishState: (state: PublishedReviewState) => {
 			void vscode.commands.executeCommand('_covexcode.review.pushState', state).then(undefined, () => undefined);
 		},
+		getPreEditSnapshot: (sessionResource: string, relativePath: string) => {
+			const snap = preEditSnapshotStore.getSnapshot(sessionResource, relativePath);
+			if (!snap) {
+				return undefined;
+			}
+			return { contentBase64: snap.contentBase64, existedBefore: snap.existedBefore };
+		},
 	});
 	inlineDiffManager.setReviewController(reviewController);
 	context.subscriptions.push(reviewController);
 	let ready: Promise<void> | undefined;
-	// Last cwd handed to `session/new`. Compared at the start of each turn
-	// so File > Open Folder (or switching roots in a multi-root window)
-	// actually starts a new ACP session instead of keeping the one spawned
-	// against `$HOME` on the chat-first landing page.
+	// Last cwd, model, and approval posture handed to `session/new`.
+	// Compared at the start of each turn so changes restart the ACP session
+	// cleanly while replaying conversation history.
 	let sessionCwd: string | undefined;
 	let sessionModel: string | undefined;
+	let sessionApproval: string | undefined;
+	// Tracks live permission picker changes from the chat input so switching to
+	// Bypass Approvals or Autopilot mid-turn immediately unblocks pending and
+	// subsequent tool calls in the same turn.
+	const livePermissionLevelBySession = new Map<string, string>();
+	let activeTurnSessionResource: string | undefined;
 	// A checkpoint restore removes the later chat requests, which can leave
 	// `chatContext.history` empty on the next prompt even though the user is
 	// continuing the same conversation. Remember that restore so the next
@@ -979,6 +1007,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		ready = undefined;
 		sessionCwd = undefined;
 		sessionModel = undefined;
+		sessionApproval = undefined;
 		agentImagesSupported = false;
 		agentMultiAgent = multiAgentCapabilities(undefined);
 		manager.refresh();
@@ -1067,6 +1096,13 @@ export function activate(context: vscode.ExtensionContext): void {
 	// change only takes effect after relaunching the session.
 	context.subscriptions.push(
 		vscode.workspace.onDidChangeConfiguration(event => {
+			if (event.affectsConfiguration('covexcode.permissionMode')) {
+				const newMode = currentPermissionMode();
+				void vscode.window.showInformationMessage(
+					`covexcode: permission mode set to ${newMode.toUpperCase()} (${permissionModeDescription(newMode)}). Active session will apply it cleanly.`,
+				);
+				return;
+			}
 			if (!event.affectsConfiguration('covexcode.agent.configDir')) {
 				return;
 			}
@@ -1217,7 +1253,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		}
 	}
 
-	function ensureReady(workspace: WorkspaceContext, targetModel: string): Promise<void> {
+	function ensureReady(workspace: WorkspaceContext, targetModel: string, targetApproval?: string): Promise<void> {
 		if (!ready) {
 			ready = (async () => {
 				const candidates = launchCandidates();
@@ -1251,7 +1287,7 @@ export function activate(context: vscode.ExtensionContext): void {
 					}
 				}
 				const cwd = workspace.cwd;
-				const envOverrides = await ensureCredentials(context, covexcodeCommand, targetModel);
+				const envOverrides = await ensureCredentials(context, covexcodeCommand, targetModel, targetApproval);
 				// Keep the child on the same state directory the IDE reads for
 				// doctor, account status, and inline completions. The CLI honors
 				// this since 1.11.93; older external binaries simply ignore it.
@@ -1295,6 +1331,7 @@ export function activate(context: vscode.ExtensionContext): void {
 				acp.on('update', onAgentUpdate);
 				sessionCwd = cwd;
 				sessionModel = targetModel;
+				sessionApproval = targetApproval;
 			})().catch(error => {
 				// A failed launch must not wedge every later message behind
 				// the same rejected promise forever -- clear the memoized
@@ -1312,6 +1349,7 @@ export function activate(context: vscode.ExtensionContext): void {
 				client = undefined;
 				sessionCwd = undefined;
 				sessionModel = undefined;
+				sessionApproval = undefined;
 				throw error;
 			});
 		}
@@ -1493,14 +1531,30 @@ export function activate(context: vscode.ExtensionContext): void {
 			}
 		}
 
+		// Resolve approval posture from the chat input's permission picker
+		// (`Default Approvals`, `Bypass Approvals`, `Autopilot`) and `covexcode.permissionMode`.
+		const requestSessionResource = (request as vscode.ChatRequest & { sessionResource?: vscode.Uri }).sessionResource?.toString()
+			?? vscode.window.activeChatPanelSessionResource?.toString();
+		const requestPermissionLevel = (request as vscode.ChatRequest & { permissionLevel?: string }).permissionLevel;
+		if (requestSessionResource && requestPermissionLevel) {
+			livePermissionLevelBySession.set(requestSessionResource, requestPermissionLevel);
+		}
+		const effectiveApproval = resolveEffectiveApproval(
+			requestPermissionLevel,
+			vscode.workspace.getConfiguration('covexcode').get<string>('permissionMode'),
+		);
+
 		if (sessionCwd !== undefined && sessionCwd !== workspace.cwd) {
 			discardSession();
 		}
 		if (sessionModel !== undefined && sessionModel !== effectiveModel) {
 			discardSession();
 		}
+		if (sessionApproval !== undefined && sessionApproval !== effectiveApproval.envValue) {
+			discardSession();
+		}
 		try {
-			await ensureReady(workspace, effectiveModel);
+			await ensureReady(workspace, effectiveModel, effectiveApproval.envValue);
 		} catch (error) {
 			if (error instanceof SetupCancelled) {
 				stream.markdown('Configuration needed -- send another message when you\'re ready to set covexcode up.');
@@ -1646,7 +1700,12 @@ export function activate(context: vscode.ExtensionContext): void {
 				return;
 			}
 			if (permissionRequest.sessionId === activeSessionId) {
-				void askPermission(permissionRequest, diffContentProvider, stream, permissionGate, workspace.cwd, showRejectFeedbackFor, turnScopeId)
+				const liveLevel = (requestSessionResource ? livePermissionLevelBySession.get(requestSessionResource) : undefined) ?? requestPermissionLevel;
+				const currentEffectiveApproval = resolveEffectiveApproval(
+					liveLevel,
+					vscode.workspace.getConfiguration('covexcode').get<string>('permissionMode'),
+				);
+				void askPermission(permissionRequest, diffContentProvider, stream, permissionGate, workspace.cwd, showRejectFeedbackFor, turnScopeId, currentEffectiveApproval.bypassPrompt, preEditSnapshotStore, requestSessionResource)
 					.then(respond)
 					.catch(() => respond({ outcome: 'cancelled' }));
 			} else {
@@ -1724,6 +1783,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		// that failure path skipped the `finally` that removes them, and each
 		// such turn piled another four listeners + `onCancel` onto the shared,
 		// long-lived `activeClient`.
+		activeTurnSessionResource = requestSessionResource;
 		activeClient.on('update', onUpdate);
 		activeClient.on('permissionRequest', onPermissionRequest);
 		activeClient.on('browserCheckRequest', onBrowserCheckRequest);
@@ -1732,8 +1792,6 @@ export function activate(context: vscode.ExtensionContext): void {
 		// covexcode's own transport.rs docs on `session/cancel`. A cancelled
 		// request here still waits for the in-flight turn to finish rather
 		// than abandoning it silently.
-		const requestSessionResource = (request as vscode.ChatRequest & { sessionResource?: vscode.Uri }).sessionResource?.toString()
-			?? vscode.window.activeChatPanelSessionResource?.toString();
 		const onCancel = token.onCancellationRequested(() => {
 			permissionGate.cancelAll();
 			if (!isInline) {
@@ -1806,6 +1864,7 @@ export function activate(context: vscode.ExtensionContext): void {
 				discardSession();
 			}
 		} finally {
+			activeTurnSessionResource = undefined;
 			clearTurnGrants(workspace.cwd, turnScopeId);
 			activeClient.off('update', onUpdate);
 			activeClient.off('permissionRequest', onPermissionRequest);
@@ -1823,6 +1882,24 @@ export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push({ dispose: () => discardSession() });
 
 	context.subscriptions.push(
+		vscode.commands.registerCommand('covexcode.onPermissionLevelChanged', (sessionUri: unknown, level: unknown) => {
+			if (typeof level !== 'string') {
+				return;
+			}
+			const key = typeof sessionUri === 'string' && sessionUri.length > 0
+				? sessionUri
+				: vscode.window.activeChatPanelSessionResource?.toString();
+			if (key) {
+				livePermissionLevelBySession.set(key, level);
+			}
+			const resolved = resolveEffectiveApproval(
+				level,
+				vscode.workspace.getConfiguration('covexcode').get<string>('permissionMode'),
+			);
+			if (resolved.bypassPrompt && (!key || !activeTurnSessionResource || key === activeTurnSessionResource)) {
+				permissionGate.allowAll();
+			}
+		}),
 		vscode.commands.registerCommand('covexcode.togglePermissionMode', async () => {
 			const next = await togglePermissionMode();
 			void vscode.window.showInformationMessage(
@@ -3300,6 +3377,7 @@ async function ensureCredentials(
 	context: vscode.ExtensionContext,
 	covexcodeCommand: string,
 	targetModel?: string,
+	targetApproval?: string,
 ): Promise<NodeJS.ProcessEnv> {
 	const config = vscode.workspace.getConfiguration('covexcode');
 	let provider = config.get<string>('provider', '');
@@ -3357,10 +3435,11 @@ async function ensureCredentials(
 	if (modelDesc?.envVar && apiKey) {
 		overrides[modelDesc.envVar] = apiKey;
 	}
-	// The approval posture (auto vs manual) is set per-session via env -- the
-	// same axis the TUI toggles with Shift+Tab. The IDE keeps it in
-	// `covexcode.permissionMode` and relaunches the ACP session on change.
-	overrides.COVEXCODE_TOOLS_APPROVAL = approvalEnvValue(currentPermissionMode());
+	// The approval posture (auto vs manual, or bypass/autopilot) is set
+	// per-session via env -- the same axis the TUI toggles with Shift+Tab.
+	// The IDE respects both the chat picker selection (e.g. Bypass Approvals)
+	// and the configured `covexcode.permissionMode`.
+	overrides.COVEXCODE_TOOLS_APPROVAL = targetApproval ?? approvalEnvValue(currentPermissionMode());
 	return overrides;
 }
 
@@ -3669,6 +3748,9 @@ async function askPermission(
 	cwd: string,
 	onReject: (request: RequestPermissionRequest, toolCallId: string, files: string[]) => void,
 	turnId: string,
+	bypassPrompt?: boolean,
+	snapshotStore?: PreEditSnapshotStore,
+	sessionResource?: string,
 ): Promise<RequestPermissionOutcome> {
 	const action = request.toolCall.title ?? 'run this action';
 	const allow = request.options.find(option => option.kind === 'allow_once') ?? request.options[0];
@@ -3679,6 +3761,18 @@ async function askPermission(
 	const diff = request.toolCall.content;
 	const hunks = diff?.type === 'diff' && diff.hunks && diff.hunks.length > 0 ? diff.hunks : undefined;
 	const affectedFiles = diff?.type === 'diff' && diff.path ? [diff.path] : [];
+	const filePath = diff?.type === 'diff' ? diff.path : undefined;
+
+	// Pre-edit snapshot capture: capture on disk BEFORE any edit is allowed
+	if (snapshotStore && sessionResource && filePath) {
+		const fullPath = path.isAbsolute(filePath) ? filePath : path.resolve(cwd, filePath);
+		await snapshotStore.captureIfNeeded(sessionResource, fullPath, filePath);
+	}
+
+	if (bypassPrompt && allow) {
+		return { outcome: 'selected', optionId: allow.optionId };
+	}
+
 	if (diff?.type === 'diff') {
 		await showDiff(diff, diffContentProvider, cwd);
 	}

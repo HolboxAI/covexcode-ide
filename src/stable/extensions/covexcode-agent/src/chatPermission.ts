@@ -79,6 +79,14 @@ export class PermissionGate {
 		}
 	}
 
+	/** Auto-approve all currently pending prompts (e.g. when user switches to Bypass Approvals mid-turn). */
+	allowAll(): void {
+		for (const [id, resolve] of this.pending) {
+			this.pending.delete(id);
+			resolve({ choice: 'allow' });
+		}
+	}
+
 	get size(): number {
 		return this.pending.size;
 	}
