@@ -21,6 +21,8 @@ export interface PreEditSnapshotStoreHost {
 }
 
 const PRE_EDIT_SNAPSHOT_PREFIX = 'covexcode.preEditSnapshots.';
+/** Persisted snapshots are for rollback, not archival: cap a single file at 1 MiB. */
+const MAX_SNAPSHOT_FILE_BYTES = 1024 * 1024;
 
 /**
  * Manages persistent pre-edit snapshots for a sessionResource (or sessionId).
@@ -78,8 +80,14 @@ export class PreEditSnapshotStore {
 		try {
 			if (nodeFs.existsSync(fsPath)) {
 				existedBefore = true;
-				const bytes = await fs.readFile(fsPath);
-				contentBase64 = bytes.toString('base64');
+				const stat = await fs.stat(fsPath);
+				// A huge file must not bloat workspaceState. The sidecar rollback still
+				// runs; for oversized files the snapshot fallback simply has no content
+				// to restore, so the file is left as the rollback left it.
+				if (stat.size <= MAX_SNAPSHOT_FILE_BYTES) {
+					const bytes = await fs.readFile(fsPath);
+					contentBase64 = bytes.toString('base64');
+				}
 			}
 		} catch {
 			existedBefore = false;

@@ -95,7 +95,7 @@ import {
 } from './permissionOptions';
 import { isDestructiveAlwaysAllow, permissionPromptLinks } from './permissionPrompt';
 import { shouldStartFreshSession } from './freshChat';
-import { applyHunkSelection, renderHunksMarkdown, summarizeHunk } from './diffReview';
+import { applyHunkSelection, computeDiffCardData, ensureDiffHunks, renderCollapsibleDiffMarkdown, summarizeHunk, TurnDiffTracker, type DiffCardData } from './diffReview';
 import { describeBrowserPreview, stripOversizedDataUris } from './chatMarkdown';
 import { ImageCache } from './imageCache';
 import { formatChatHistoryForModel } from './chatHistoryReplay';
@@ -1636,7 +1636,10 @@ export function activate(context: vscode.ExtensionContext): void {
 		// have no label at all. Scoped to one turn, not the whole session:
 		// a fresh Map per requestHandler call, same lifetime as `stream`.
 		const toolCallTitles = new Map<string, string>();
+		const toolCallDiffs = new Map<string, Extract<ToolCallContent, { type: 'diff' }>>();
+		const diffTracker = new TurnDiffTracker(workspace.cwd);
 		const shownBrowserPreviews = new Set<string>();
+		const turnAllowedFiles = new Set<string>();
 		const turnUsage = createTurnUsage();
 		// Inline edit carries the editor buffer and the paths whose diffs were
 		// already emitted, so renderUpdate can convert each `diff` into a
@@ -1687,7 +1690,7 @@ export function activate(context: vscode.ExtensionContext): void {
 						toolCount += 1;
 					}
 				}
-				renderUpdate(notification.update, stream, toolCallTitles, openedDevServerUrls, shownBrowserPreviews, turnUsage, sessionUsage, inlineEdit, diagnostics);
+				renderUpdate(notification.update, stream, toolCallTitles, toolCallDiffs, openedDevServerUrls, shownBrowserPreviews, turnUsage, sessionUsage, inlineEdit, diagnostics, diffTracker);
 				updateUsageIndicator();
 			}
 		};
@@ -1705,7 +1708,7 @@ export function activate(context: vscode.ExtensionContext): void {
 					liveLevel,
 					vscode.workspace.getConfiguration('covexcode').get<string>('permissionMode'),
 				);
-				void askPermission(permissionRequest, diffContentProvider, stream, permissionGate, workspace.cwd, showRejectFeedbackFor, turnScopeId, currentEffectiveApproval.bypassPrompt, preEditSnapshotStore, requestSessionResource)
+				void askPermission(permissionRequest, diffContentProvider, stream, permissionGate, workspace.cwd, showRejectFeedbackFor, turnScopeId, currentEffectiveApproval.bypassPrompt, preEditSnapshotStore, requestSessionResource, turnAllowedFiles, toolCallDiffs, diffTracker)
 					.then(respond)
 					.catch(() => respond({ outcome: 'cancelled' }));
 			} else {
@@ -2722,26 +2725,51 @@ function appendTitleSafely(line: vscode.MarkdownString, title: string): void {
  * (non-terminal, non-MCP) tool; `toolCallId` is the field that correlates the
  * completion update back to this row.
  */
+type ChatToolInvocationPartWithDiffCard = vscode.ChatToolInvocationPart & {
+	toolSpecificData?: { kind: 'diffCard'; data: DiffCardData };
+};
+
+/** Attaches typed diff card payload to ChatToolInvocationPart without raw casts. */
+function attachDiffCardPayload(part: vscode.ChatToolInvocationPart, data: DiffCardData): void {
+	(part as ChatToolInvocationPartWithDiffCard).toolSpecificData = { kind: 'diffCard', data };
+}
+
 function pushToolInvocation(
 	toolCallId: string,
 	title: string,
 	kind: string | undefined,
 	status: ToolCallStatus | undefined,
 	stream: vscode.ChatResponseStream,
+	diff?: Extract<ToolCallContent, { type: 'diff' }>,
+	permissionRequestId?: string,
 	detail?: string,
+	streamingDiffTarget?: { filePath: string; isNewFile: boolean },
 ): void {
 	const message = new vscode.MarkdownString(undefined, true);
-	appendTitleSafely(message, title);
-	if (detail) {
-		// The update line is data (a subagent's label and round), not authored
-		// markdown; appendText keeps a command's `$` or a path's `_` literal.
-		message.appendMarkdown('\n\n');
-		message.appendText(detail);
-	}
+	message.supportHtml = true;
 
-	const part = new vscode.ChatToolInvocationPart(kind ?? 'covexcode', toolCallId);
+	const part = new vscode.ChatToolInvocationPart(kind ?? (diff || streamingDiffTarget ? 'edit' : 'covexcode'), toolCallId);
 	part.enablePartialUpdate = true;
 	part.isComplete = status === 'completed' || status === 'failed';
+
+	if (diff) {
+		const cardStatus = permissionRequestId ? 'awaiting-permission' : (status === 'completed' ? 'applied' : (status === 'failed' ? 'failed' : 'streaming'));
+		const effectiveHunks = ensureDiffHunks(diff.hunks, diff.oldText, diff.newText);
+		const diffData = computeDiffCardData(toolCallId, diff.path, effectiveHunks, cardStatus, permissionRequestId, diff.oldText === undefined ? true : undefined);
+		attachDiffCardPayload(part, diffData);
+	} else if (streamingDiffTarget) {
+		const diffData = computeDiffCardData(toolCallId, streamingDiffTarget.filePath, undefined, 'streaming', undefined, streamingDiffTarget.isNewFile);
+		attachDiffCardPayload(part, diffData);
+	} else {
+		appendTitleSafely(message, title);
+		if (detail) {
+			// The update line is data (a subagent's label and round), not authored
+			// markdown; appendText keeps a command's `$` or a path's `_` literal.
+			message.appendMarkdown('\n\n');
+			message.appendText(detail);
+		}
+	}
+
 	part.invocationMessage = message;
 	if (part.isComplete) {
 		part.pastTenseMessage = message;
@@ -2749,7 +2777,13 @@ function pushToolInvocation(
 	stream.push(part);
 }
 
-function renderToolCallInvocation(update: SessionUpdate, title: string, stream: vscode.ChatResponseStream): void {
+function renderToolCallInvocation(
+	update: SessionUpdate,
+	title: string,
+	stream: vscode.ChatResponseStream,
+	diff?: Extract<ToolCallContent, { type: 'diff' }>,
+	streamingDiffTarget?: { filePath: string; isNewFile: boolean },
+): void {
 	// A foreground subagent's `tool_call_update` carries its latest step as
 	// plain text (see headless.rs's run_agent_batch). Showing it under the
 	// parent `agent` row is what makes a multi-round child look alive instead
@@ -2757,7 +2791,7 @@ function renderToolCallInvocation(update: SessionUpdate, title: string, stream: 
 	const detail = update.status === 'in_progress' && update.content?.type === 'content'
 		? update.content.text
 		: undefined;
-	pushToolInvocation(update.toolCallId!, title, update.kind, update.status, stream, detail);
+	pushToolInvocation(update.toolCallId!, title, update.kind, update.status, stream, diff, undefined, detail, streamingDiffTarget);
 }
 
 /**
@@ -2765,7 +2799,7 @@ function renderToolCallInvocation(update: SessionUpdate, title: string, stream: 
  * mentions a dev server it just started (a "Local: http://localhost:5173/"
  * line, the same shape `npm run dev`/`vite`/`python3 -m http.server` all
  * print) -- without the model needing to decide to call `check_in_browser`
- * first. Cursor's own equivalent (`autoOpenLocalhostUrls`) does the same
+ * first. VS Code's own equivalent (`autoOpenLocalhostUrls`) does the same
  * thing for exactly the same reason: a human watching an agent scaffold a
  * project expects to *see* it the moment it's running, not only once the
  * model separately decides that's worth doing.
@@ -3055,12 +3089,14 @@ function renderUpdate(
 	update: SessionUpdate,
 	stream: vscode.ChatResponseStream,
 	toolCallTitles: Map<string, string>,
+	toolCallDiffs: Map<string, Extract<ToolCallContent, { type: 'diff' }>>,
 	openedDevServerUrls: Set<string>,
 	shownBrowserPreviews: Set<string>,
 	turnUsage: TurnUsage,
 	sessionUsage: SessionUsage,
 	inlineEdit: InlineEditContext | undefined,
 	diagnostics: DiagnosticsRenderContext | undefined,
+	diffTracker?: TurnDiffTracker,
 ): void {
 	switch (update.sessionUpdate) {
 		case 'agent_message_chunk': {
@@ -3094,9 +3130,30 @@ function renderUpdate(
 			if (update.toolCallId && update.title) {
 				toolCallTitles.set(update.toolCallId, update.title);
 			}
-			const title = update.title ?? (update.toolCallId ? toolCallTitles.get(update.toolCallId) : undefined);
+			if (update.toolCallId && update.content?.type === 'diff') {
+				toolCallDiffs.set(update.toolCallId, update.content);
+				diffTracker?.recordKnownDiff(update.content);
+			}
+			let diff = update.content?.type === 'diff'
+				? update.content
+				: (update.toolCallId ? toolCallDiffs.get(update.toolCallId) : undefined);
+			const title = update.title ?? (update.toolCallId ? toolCallTitles.get(update.toolCallId) : undefined) ?? (diff ? diff.path : undefined);
+			let streamingDiffTarget: { filePath: string; isNewFile: boolean } | undefined;
+			if (!diff && update.toolCallId && diffTracker) {
+				if (update.status === 'completed') {
+					diff = diffTracker.finalize(update.toolCallId);
+					if (diff) {
+						toolCallDiffs.set(update.toolCallId, diff);
+					}
+				} else if (update.status === 'failed') {
+					diffTracker.cancel(update.toolCallId);
+				} else if (title) {
+					diffTracker.observeToolTitle(title);
+					streamingDiffTarget = diffTracker.getPending(update.toolCallId) ?? diffTracker.captureBefore(update.toolCallId, title);
+				}
+			}
 			if (title && update.toolCallId) {
-				renderToolCallInvocation(update, title, stream);
+				renderToolCallInvocation(update, title, stream, diff, streamingDiffTarget);
 			} else if (title) {
 				// Fallback for a tool call that arrived without a toolCallId
 				// (nothing to correlate a completion against): the old
@@ -3751,6 +3808,9 @@ async function askPermission(
 	bypassPrompt?: boolean,
 	snapshotStore?: PreEditSnapshotStore,
 	sessionResource?: string,
+	turnAllowedFiles?: Set<string>,
+	toolCallDiffs?: Map<string, Extract<ToolCallContent, { type: 'diff' }>>,
+	diffTracker?: TurnDiffTracker,
 ): Promise<RequestPermissionOutcome> {
 	const action = request.toolCall.title ?? 'run this action';
 	const allow = request.options.find(option => option.kind === 'allow_once') ?? request.options[0];
@@ -3759,7 +3819,7 @@ async function askPermission(
 	const rejectLabel = reject?.name ?? 'Reject';
 
 	const diff = request.toolCall.content;
-	const hunks = diff?.type === 'diff' && diff.hunks && diff.hunks.length > 0 ? diff.hunks : undefined;
+	const hunks = diff?.type === 'diff' ? ensureDiffHunks(diff.hunks, diff.oldText, diff.newText) : undefined;
 	const affectedFiles = diff?.type === 'diff' && diff.path ? [diff.path] : [];
 	const filePath = diff?.type === 'diff' ? diff.path : undefined;
 
@@ -3775,6 +3835,9 @@ async function askPermission(
 
 	if (diff?.type === 'diff') {
 		await showDiff(diff, diffContentProvider, cwd);
+		if (request.toolCall.toolCallId) {
+			toolCallDiffs?.set(request.toolCall.toolCallId, diff);
+		}
 	}
 
 	// Incremental permissions: if the user already granted (or refused) this
@@ -3785,6 +3848,18 @@ async function askPermission(
 	}
 	if (remembered === 'deny' && reject) {
 		return { outcome: 'selected', optionId: reject.optionId };
+	}
+
+	// Turn-level auto-grant: if the user already approved editing a file this turn,
+	// safe inspection/testing commands referencing that file don't prompt redundantly.
+	if (turnAllowedFiles && turnAllowedFiles.size > 0 && allow) {
+		const isSafeCheck = /^(wc|cat|head|tail|grep|git|ls|stat|python3?|node|npm test|pytest|test)\b/i.test(action.trim());
+		const touchesAllowedFile = Array.from(turnAllowedFiles).some(f =>
+			action.includes(f) || action.includes(path.basename(f))
+		);
+		if (isSafeCheck && touchesAllowedFile) {
+			return { outcome: 'selected', optionId: allow.optionId };
+		}
 	}
 
 	const { id, wait } = permissionGate.create();
@@ -3803,19 +3878,14 @@ async function askPermission(
 	const pending = request.toolCall;
 	const toolCallId = pending.toolCallId ?? (diff?.type === 'plan' ? `plan-${id}` : `permission-${id}`);
 	const toolTitle = pending.title ?? (diff?.type === 'plan' ? (diff.title ? `Plan: ${diff.title}` : 'Review proposed plan') : action);
-	pushToolInvocation(toolCallId, toolTitle, pending.kind ?? (diff?.type === 'plan' ? 'plan' : 'covexcode'), pending.status, stream);
+	pushToolInvocation(toolCallId, toolTitle, pending.kind ?? (diff?.type === 'plan' ? 'plan' : 'covexcode'), pending.status, stream, diff?.type === 'diff' ? diff : undefined, id);
 
-	// The Allow/Reject choice is the in-chat markdown command links below.
-	// A `stream.confirmation()` card would deadlock here: its click arrives
-	// as a follow-up ChatRequest while `session/prompt` is still awaiting, so
-	// VS Code keeps Send disabled until this handler settles (see
-	// `chatPermission.ts`'s own doc comment). The links instead invoke
-	// `covexcode.permission.respond` (or `.review`) and resolve the gate on the
-	// same turn.
+	// For plan diffs or non-diff shell actions, keep the markdown prompt.
+	// For diff cards, Allow/Reject is embedded natively in the footer, eliminating the duplicate header & markdown block.
 	if (diff?.type === 'plan') {
 		stream.markdown(planDecisionMarkdown(diff, allowLabel, rejectLabel, id));
-	} else {
-		stream.markdown(permissionDecisionMarkdown(action, allowLabel, rejectLabel, id, hunks, pending.kind ?? ''));
+	} else if (!diff || diff.type !== 'diff') {
+		stream.markdown(permissionDecisionMarkdown(action, allowLabel, rejectLabel, id, hunks, pending.kind ?? '', filePath));
 	}
 	pendingPermissionContext.set(id, { request, toolCallId, affectedFiles, cwd, turnId });
 	const answer = await wait;
@@ -3830,14 +3900,26 @@ async function askPermission(
 	// chat list view instantaneously without waiting for the backend tool
 	// execution to finish.
 	if (answer.choice === 'reject' || answer.choice === 'cancelled') {
-		pushToolInvocation(toolCallId, toolTitle, pending.kind ?? (diff?.type === 'plan' ? 'plan' : 'covexcode'), 'failed', stream);
+		pushToolInvocation(toolCallId, toolTitle, pending.kind ?? (diff?.type === 'plan' ? 'plan' : 'covexcode'), 'failed', stream, diff?.type === 'diff' ? diff : undefined);
 	} else if (diff?.type === 'plan') {
 		pushToolInvocation(toolCallId, toolTitle, 'plan', 'completed', stream);
 	} else {
-		pushToolInvocation(toolCallId, toolTitle, pending.kind, 'pending', stream);
+		pushToolInvocation(toolCallId, toolTitle, pending.kind, 'completed', stream, diff?.type === 'diff' ? diff : undefined);
+	}
+
+	if (answer.choice === 'allow') {
+		if (diff?.type === 'diff') {
+			diffTracker?.recordKnownDiff(diff);
+		}
+		if (turnAllowedFiles && affectedFiles.length > 0) {
+			for (const f of affectedFiles) {
+				turnAllowedFiles.add(f);
+			}
+		}
 	}
 
 	if (answer.choice === 'reject') {
+		diffTracker?.cancel(toolCallId);
 		onReject(request, toolCallId, affectedFiles);
 	}
 
@@ -3855,9 +3937,11 @@ function permissionDecisionMarkdown(
 	id: string,
 	hunks: DiffHunk[] | undefined,
 	kind: string,
+	filePath?: string,
 ): vscode.MarkdownString {
 	const line = new vscode.MarkdownString(undefined, true);
 	line.isTrusted = { enabledCommands: [PERMISSION_COMMAND, REVIEW_COMMAND, PERMISSION_ALWAYS_COMMAND] };
+	line.supportHtml = true;
 	line.appendMarkdown('$(warning) **covexcode needs permission**\n\ncovexcode wants to ');
 	line.appendText(action);
 	line.appendMarkdown('.\n\n');
@@ -3869,8 +3953,8 @@ function permissionDecisionMarkdown(
 		line.appendMarkdown(`[${escapeMarkdownLinkLabel(link.label)}](${link.uri})`);
 	});
 	line.appendMarkdown('\n\n');
-	if (hunks) {
-		line.appendMarkdown(renderHunksMarkdown(hunks));
+	if (hunks && hunks.length > 0) {
+		line.appendMarkdown(renderCollapsibleDiffMarkdown(hunks, filePath || action, 4));
 		line.appendMarkdown('\n');
 	}
 	return line;
