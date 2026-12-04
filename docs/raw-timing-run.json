@@ -1,0 +1,33 @@
+[
+  {
+    "event": "prompt_submitted",
+    "prompt": "create package.json",
+    "timestamp": "2026-11-18T11:46:30.623Z",
+    "now": 0
+  },
+  {
+    "event": "card_first_paint",
+    "toolCallId": "call_pkg_json_create_1",
+    "path": "package.json",
+    "timestamp": "2026-11-18T11:46:41.771Z",
+    "now": 11148.4,
+    "measured_height": 31.5,
+    "measured_width": 843.0078125,
+    "top": 259.484375,
+    "has_footer_in_auto": false
+  },
+  {
+    "event": "edit_prompt_submitted",
+    "prompt": "edit package.json",
+    "timestamp": "2026-11-18T11:46:46.179Z",
+    "now": 15557.18
+  },
+  {
+    "event": "edit_applied_completed",
+    "toolCallId": "call_pkg_json_edit_2",
+    "path": "package.json",
+    "timestamp": "2026-11-18T11:46:55.628Z",
+    "now": 25006.08,
+    "status": "applied"
+  }
+]

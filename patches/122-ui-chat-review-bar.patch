@@ -887,3 +887,193 @@ index 101a8f8..843d043 100644
 +	font-weight: 600;
 +	color: var(--vscode-descriptionForeground);
 +}
++
++/* ---------------------------------------------------------------------------------------------
++ * Covexcode Permission Action Buttons & Collapsible Diff Card
++ * ------------------------------------------------------------------------------------------ */
++
++.interactive-item-container .value .rendered-markdown a[data-href*="covexcode.permission.respond"],
++.interactive-item-container .value .rendered-markdown a[href*="covexcode.permission.respond"],
++.interactive-session a[data-href*="permission.respond"],
++.interactive-session a[href*="permission.respond"] {
++	display: inline-flex !important;
++	align-items: center !important;
++	justify-content: center !important;
++	gap: 6px !important;
++	padding: 4px 12px !important;
++	font-size: 12px !important;
++	font-weight: 500 !important;
++	line-height: 18px !important;
++	letter-spacing: 0.1px !important;
++	border-radius: 5px !important;
++	text-decoration: none !important;
++	cursor: pointer !important;
++	user-select: none !important;
++	box-sizing: border-box !important;
++	vertical-align: middle !important;
++	white-space: nowrap !important;
++	background-color: transparent !important;
++	border: 1px solid transparent !important;
++	box-shadow: none !important;
++	color: var(--vscode-foreground, #cccccc) !important;
++	transform: none !important;
++	margin-top: 8px !important;
++	margin-bottom: 6px !important;
++	transition: background-color 0.12s ease,
++	            border-color 0.12s ease,
++	            color 0.12s ease !important;
++}
++
++/* Hover state: smooth subtle neutral box reveal, NO colors (plain neutral style) */
++.interactive-item-container .value .rendered-markdown a[data-href*="covexcode.permission.respond"]:hover,
++.interactive-item-container .value .rendered-markdown a[href*="covexcode.permission.respond"]:hover,
++.interactive-session a[data-href*="permission.respond"]:hover,
++.interactive-session a[href*="permission.respond"]:hover {
++	text-decoration: none !important;
++	background-color: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.08)) !important;
++	border-color: var(--vscode-editorWidget-border, rgba(255, 255, 255, 0.14)) !important;
++	color: var(--vscode-foreground, #ffffff) !important;
++	box-shadow: none !important;
++	transform: none !important;
++}
++
++/* Active state */
++.interactive-item-container .value .rendered-markdown a[data-href*="covexcode.permission.respond"]:active,
++.interactive-item-container .value .rendered-markdown a[href*="covexcode.permission.respond"]:active,
++.interactive-session a[data-href*="permission.respond"]:active,
++.interactive-session a[href*="permission.respond"]:active {
++	background-color: var(--vscode-toolbar-activeBackground, rgba(255, 255, 255, 0.16)) !important;
++	border-color: var(--vscode-editorWidget-border, rgba(255, 255, 255, 0.2)) !important;
++	box-shadow: none !important;
++	transform: none !important;
++	transition: background-color 0.04s ease !important;
++}
++
++/* ---------------------------------------------------------------------------------------------
++ * Clean Diff Card, Header & Code Block Aesthetics
++ * ------------------------------------------------------------------------------------------ */
++
++/* Outer diff block styling - matching Antigravity & Covexcode palette */
++.interactive-item-container .value .rendered-markdown div[data-code] .interactive-result-code-block,
++.interactive-item-container .value .rendered-markdown .code-scroll-stream,
++.interactive-item-container .value .rendered-markdown details > div[data-code],
++.interactive-item-container .value .rendered-markdown details .interactive-result-code-block {
++	background-color: var(--vscode-editorWidget-background, #181818) !important;
++	border: 1px solid var(--vscode-widget-border, rgba(255, 255, 255, 0.08)) !important;
++	border-radius: 9px !important;
++	overflow: hidden !important;
++	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25) !important;
++	margin-top: 4px;
++	margin-bottom: 4px;
++}
++
++/* Flex layout so summary appears below the code when opened */
++.interactive-item-container .value .rendered-markdown details.covexcode-diff-details {
++	display: flex !important;
++	flex-direction: column !important;
++	margin-top: 0px !important;
++	margin-bottom: 8px !important;
++}
++
++.interactive-item-container .value .rendered-markdown details.covexcode-diff-details > div[data-code] {
++	order: 1 !important;
++}
++
++.interactive-item-container .value .rendered-markdown details.covexcode-diff-details > summary {
++	order: 2 !important;
++}
++
++/* Details and Summary (▾ Show more / ▴ Show less) */
++.interactive-item-container .value .rendered-markdown summary.covexcode-diff-summary,
++.interactive-item-container .value .rendered-markdown summary {
++	display: inline-flex !important;
++	align-items: center !important;
++	justify-content: center !important;
++	gap: 5px;
++	cursor: pointer;
++	user-select: none;
++	font-size: 11px;
++	font-weight: 500;
++	color: var(--vscode-descriptionForeground, #9ca3af);
++	background: var(--vscode-button-secondaryBackground, #2b2b2b);
++	border: 1px solid var(--vscode-widget-border, rgba(255, 255, 255, 0.1));
++	border-radius: 6px;
++	padding: 3px 10px;
++	margin-top: 6px;
++	margin-bottom: 6px;
++	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
++	outline: none;
++	list-style: none !important;
++}
++
++.interactive-item-container .value .rendered-markdown summary::-webkit-details-marker {
++	display: none !important;
++}
++
++.interactive-item-container .value .rendered-markdown summary:hover {
++	background: var(--vscode-button-secondaryHoverBackground, #383838);
++	border-color: var(--vscode-focusBorder, #0078D4);
++	color: #ffffff;
++}
++
++/* Toggle Show more vs Show less via the two span classes */
++.interactive-item-container .value .rendered-markdown details:not([open]) .covexcode-show-less {
++	display: none !important;
++}
++
++.interactive-item-container .value .rendered-markdown details:not([open]) .covexcode-show-more {
++	display: inline !important;
++}
++
++.interactive-item-container .value .rendered-markdown details[open] .covexcode-show-more {
++	display: none !important;
++}
++
++.interactive-item-container .value .rendered-markdown details[open] .covexcode-show-less {
++	display: inline !important;
++}
++
++/* Hide preview code block when expanded */
++.interactive-item-container .value .rendered-markdown div[data-code]:has(+ details.covexcode-diff-details[open]) {
++	display: none !important;
++}
++
++/* Monaco Editor inside Diff Card - matching Antigravity palette */
++.interactive-item-container .value .rendered-markdown .interactive-result-code-block .interactive-result-editor .monaco-editor,
++.interactive-item-container .value .rendered-markdown .interactive-result-code-block .interactive-result-editor .monaco-editor .margin,
++.interactive-item-container .value .rendered-markdown .interactive-result-code-block .interactive-result-editor .monaco-editor .monaco-editor-background {
++	background-color: var(--vscode-editorWidget-background, #181818) !important;
++}
++
++/* Diff line styling: Subtle dark green for additions, subtle dark red for removals matching the theme */
++.covexcode-diff-added-line,
++.interactive-item-container .value .rendered-markdown .interactive-result-code-block .monaco-editor .covexcode-diff-added-line {
++	background-color: rgba(30, 48, 38, 0.85) !important;
++	border-left: 2px solid #22c55e !important;
++}
++
++.covexcode-diff-removed-line,
++.interactive-item-container .value .rendered-markdown .interactive-result-code-block .monaco-editor .covexcode-diff-removed-line {
++	background-color: rgba(60, 20, 24, 0.85) !important;
++	border-left: 2px solid #ef4444 !important;
++}
++
++/* Hide floating toolbar in diff card to keep clean aesthetic */
++.interactive-item-container .value .rendered-markdown .interactive-result-code-block .interactive-result-code-block-toolbar {
++	display: none !important;
++}
++
++/* Scrollbar inside diff card */
++.interactive-item-container .value .rendered-markdown details > div[data-code]::-webkit-scrollbar,
++.interactive-item-container .value .rendered-markdown details .interactive-result-code-block::-webkit-scrollbar,
++.interactive-item-container .value .rendered-markdown .interactive-result-code-block::-webkit-scrollbar {
++	width: 5px;
++	height: 5px;
++}
++
++.interactive-item-container .value .rendered-markdown details > div[data-code]::-webkit-scrollbar-thumb,
++.interactive-item-container .value .rendered-markdown details .interactive-result-code-block::-webkit-scrollbar-thumb,
++.interactive-item-container .value .rendered-markdown .interactive-result-code-block::-webkit-scrollbar-thumb {
++	background: rgba(255, 255, 255, 0.18);
++	border-radius: 3px;
++}

@@ -1,0 +1,885 @@
+diff --git a/src/vs/workbench/contrib/chat/browser/widget/chatContentParts/toolInvocationParts/chatDiffCardPart.ts b/src/vs/workbench/contrib/chat/browser/widget/chatContentParts/toolInvocationParts/chatDiffCardPart.ts
+new file mode 100644
+index 00000000..00000000
+--- /dev/null
++++ b/src/vs/workbench/contrib/chat/browser/widget/chatContentParts/toolInvocationParts/chatDiffCardPart.ts
+@@ -0,0 +1,419 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) HolboxAI. Licensed under the MIT License.
++ *--------------------------------------------------------------------------------------------*/
++
++import { $, append, addDisposableListener } from '../../../../../../../base/browser/dom.js';
++import { safeSetInnerHtml } from '../../../../../../../base/browser/domSanitize.js';
++import { localize } from '../../../../../../../nls.js';
++import { ILanguageService } from '../../../../../../../editor/common/languages/language.js';
++import { tokenizeToString } from '../../../../../../../editor/common/languages/textToHtmlTokenizer.js';
++import { IOpenerService } from '../../../../../../../platform/opener/common/opener.js';
++import { URI } from '../../../../../../../base/common/uri.js';
++import { IChatContentPartRenderContext } from '../chatContentParts.js';
++import { IChatRendererContent } from '../../../../common/model/chatViewModel.js';
++import { ChatTreeItem, IChatCodeBlockInfo } from '../../../chat.js';
++import { BaseChatToolInvocationSubPart } from './chatToolInvocationSubPart.js';
++import { IChatToolInvocation, IChatToolInvocationSerialized } from '../../../../common/chatService/chatService.js';
++import { TimeoutTimer } from '../../../../../../../base/common/async.js';
++import { DisposableStore } from '../../../../../../../base/common/lifecycle.js';
++
++export interface DiffCardHunkLine {
++	t: 'add' | 'del' | 'ctx';
++	text: string;
++}
++
++export interface DiffCardHunk {
++	newStart: number;
++	lines: DiffCardHunkLine[];
++}
++
++export interface DiffCardData {
++	toolCallId: string;
++	path: string;
++	isNewFile: boolean;
++	added: number;
++	removed: number;
++	hunks: DiffCardHunk[];
++	status: 'streaming' | 'awaiting-permission' | 'applied' | 'rejected' | 'failed';
++	permission?: { requestId: string };
++}
++
++export class ChatDiffCardPart extends BaseChatToolInvocationSubPart {
++	public readonly domNode: HTMLElement;
++	public codeblocks: IChatCodeBlockInfo[] = [];
++
++	private readonly headerEl: HTMLElement;
++	private readonly bodyEl: HTMLElement;
++	private readonly fadeMaskEl: HTMLElement;
++	private readonly footerEl: HTMLElement;
++	private toggleBtnEl: HTMLButtonElement | undefined;
++
++	private isExpanded = false;
++	private currentData: DiffCardData;
++	private renderBodyGeneration = 0;
++	private readonly collapseTimer = this._register(new TimeoutTimer());
++	private readonly headerDisposables = this._register(new DisposableStore());
++
++	constructor(
++		toolInvocation: IChatToolInvocation | IChatToolInvocationSerialized,
++		data: DiffCardData,
++		_context: IChatContentPartRenderContext,
++		@ILanguageService private readonly languageService: ILanguageService,
++		@IOpenerService private readonly openerService: IOpenerService,
++	) {
++		super(toolInvocation);
++		this.currentData = data;
++
++		this.domNode = $('.covexcode-chat-diff-card');
++		this.domNode.tabIndex = 0;
++		this.domNode.setAttribute('role', 'region');
++		this.domNode.setAttribute('aria-label', localize('diffCardAria', "File change diff: {0}", data.path));
++
++		this.headerEl = append(this.domNode, $('.covexcode-diff-card-header'));
++		this.bodyEl = append(this.domNode, $('.covexcode-diff-card-body'));
++		this.fadeMaskEl = append(this.domNode, $('.covexcode-diff-card-fade'));
++		this.footerEl = append(this.domNode, $('.covexcode-diff-card-footer'));
++
++		this._register(addDisposableListener(this.headerEl, 'click', () => this.toggleExpand()));
++		this._register(addDisposableListener(this.domNode, 'keydown', (e: KeyboardEvent) => {
++			if (e.key === 'Enter' || e.key === ' ') {
++				if ((e.target as HTMLElement).tagName !== 'BUTTON' && (e.target as HTMLElement).tagName !== 'A') {
++					e.preventDefault();
++					this.toggleExpand();
++				}
++			}
++		}));
++
++		// Isolate wheel scrolling inside the expanded diff card so VS Code's outer
++		// chat list ScrollableElement does not hijack wheel events and preventDefault()
++		// native inner scrolling when there is remaining scroll room in that direction.
++		this._register(addDisposableListener(this.bodyEl, 'wheel', (e: WheelEvent) => {
++			if (!this.isExpanded) {
++				return;
++			}
++			const { scrollTop, scrollHeight, clientHeight, scrollLeft, scrollWidth, clientWidth } = this.bodyEl;
++			const canScrollVertically = scrollHeight > clientHeight + 1;
++			const canScrollHorizontally = scrollWidth > clientWidth + 1;
++			if (!canScrollVertically && !canScrollHorizontally) {
++				return;
++			}
++			const absY = Math.abs(e.deltaY);
++			const absX = Math.abs(e.deltaX);
++			if (absY >= absX && canScrollVertically) {
++				const atTop = scrollTop <= 0;
++				const atBottom = scrollTop + clientHeight >= scrollHeight - 1;
++				if ((e.deltaY < 0 && !atTop) || (e.deltaY > 0 && !atBottom)) {
++					e.stopPropagation();
++				}
++			} else if (absX > absY && canScrollHorizontally) {
++				const atLeft = scrollLeft <= 0;
++				const atRight = scrollLeft + clientWidth >= scrollWidth - 1;
++				if ((e.deltaX < 0 && !atLeft) || (e.deltaX > 0 && !atRight)) {
++					e.stopPropagation();
++				}
++			}
++		}, { passive: true }));
++
++		this.renderHeader();
++		void this.renderBody();
++		this.renderFooter();
++	}
++
++	private firstChangeIndex = 0;
++
++	private toggleExpand(): void {
++		this.isExpanded = !this.isExpanded;
++		this.domNode.classList.toggle('expanded', this.isExpanded);
++		this.bodyEl.scrollTop = this.isExpanded ? 0 : this.collapsedScrollTop();
++		this.syncToggleVisuals();
++	}
++
++	private collapsedScrollTop(): number {
++		return this.firstChangeIndex > 1 ? (this.firstChangeIndex - 1) * 20 : 0;
++	}
++
++	private syncToggleVisuals(): void {
++		if (this.toggleBtnEl) {
++			const iconClass = this.isExpanded ? 'codicon-chevron-up' : 'codicon-chevron-down';
++			this.toggleBtnEl.className = `covexcode-diff-card-toggle-btn codicon ${iconClass}`;
++			const label = this.isExpanded
++				? localize('diffCardCollapse', "Collapse diff")
++				: localize('diffCardExpand', "Expand diff");
++			this.toggleBtnEl.title = label;
++			this.toggleBtnEl.setAttribute('aria-label', label);
++			this.toggleBtnEl.setAttribute('aria-expanded', String(this.isExpanded));
++		}
++	}
++
++	private getTotalLinesCount(): number {
++		let count = 0;
++		for (const h of this.currentData.hunks) {
++			count += h.lines.length;
++		}
++		return count;
++	}
++
++	public update(data: DiffCardData): void {
++		this.currentData = data;
++		this.renderHeader();
++		void this.renderBody();
++		this.renderFooter();
++	}
++
++	private renderHeader(): void {
++		this.headerDisposables.clear();
++		this.headerEl.replaceChildren();
++		this.toggleBtnEl = undefined;
++
++		// Clean file extension glyph (no boxed background pill)
++		const ext = this.currentData.path.split('.').pop()?.toLowerCase() ?? '';
++		const glyph = this.resolveExtensionGlyph(ext);
++		const glyphEl = append(this.headerEl, $('.covexcode-diff-card-glyph'));
++		glyphEl.textContent = glyph.label;
++		glyphEl.setAttribute('data-ext-kind', glyph.kind);
++
++		// Filename
++		const filename = this.currentData.path.split(/[\\/]/).pop() ?? this.currentData.path;
++		const nameEl = append(this.headerEl, $('.covexcode-diff-card-filename'));
++		nameEl.textContent = filename;
++		nameEl.title = this.currentData.path;
++
++		// Delta pills: hide zero counts
++		if (this.currentData.added > 0) {
++			const addedEl = append(this.headerEl, $('.covexcode-diff-stat.added'));
++			addedEl.textContent = `+${this.currentData.added}`;
++		}
++		if (this.currentData.removed > 0) {
++			const removedEl = append(this.headerEl, $('.covexcode-diff-stat.removed'));
++			removedEl.textContent = `-${this.currentData.removed}`;
++		}
++		if (this.currentData.status === 'streaming' && this.currentData.hunks.length === 0) {
++			append(this.headerEl, $('.covexcode-diff-card-streaming.codicon.codicon-loading.codicon-modifier-spin'));
++		} else if (this.getTotalLinesCount() > 4) {
++			const toggleBtn = document.createElement('button');
++			toggleBtn.type = 'button';
++			this.headerDisposables.add(addDisposableListener(toggleBtn, 'click', (e: MouseEvent) => {
++				e.stopPropagation();
++				this.toggleExpand();
++			}));
++			this.headerEl.appendChild(toggleBtn);
++			this.toggleBtnEl = toggleBtn;
++			this.syncToggleVisuals();
++		}
++	}
++
++	private resolveExtensionGlyph(ext: string): { label: string; kind: string } {
++		switch (ext) {
++			case 'css':
++			case 'scss':
++			case 'sass':
++			case 'less':
++				return { label: '#', kind: 'css' };
++			case 'js':
++			case 'mjs':
++			case 'cjs':
++				return { label: 'JS', kind: 'js' };
++			case 'ts':
++			case 'mts':
++			case 'cts':
++				return { label: 'TS', kind: 'ts' };
++			case 'jsx':
++			case 'tsx':
++				return { label: ext.toUpperCase(), kind: 'react' };
++			case 'html':
++			case 'htm':
++			case 'xml':
++			case 'svg':
++				return { label: '<>', kind: 'markup' };
++			case 'json':
++			case 'jsonc':
++				return { label: '{}', kind: 'json' };
++			case 'md':
++			case 'mdx':
++				return { label: 'M', kind: 'doc' };
++			default:
++				return { label: ext.length <= 3 && ext.length > 0 ? ext.toUpperCase() : '<>', kind: 'default' };
++		}
++	}
++
++	private async renderBody(): Promise<void> {
++		const gen = ++this.renderBodyGeneration;
++		this.bodyEl.replaceChildren();
++		const hunks = this.currentData.hunks;
++		let totalLines = 0;
++		this.firstChangeIndex = -1;
++
++		const langId = this.languageService.guessLanguageIdByFilepathOrFirstLine(URI.file(this.currentData.path)) ?? 'plaintext';
++		const pendingHunks: Array<{
++			newSide: Array<{ el: HTMLElement; text: string }>;
++			oldSide: Array<{ el: HTMLElement | undefined; text: string }>;
++		}> = [];
++
++		for (const h of hunks) {
++			let lineNo = h.newStart;
++			// Dedent deeply nested hunks (keeping up to 2 leading spaces) so code stays
++			// readable inside the narrow chat panel without sacrificing relative nesting.
++			let minIndent = Infinity;
++			for (const l of h.lines) {
++				if (l.text.trim().length > 0) {
++					const m = l.text.match(/^[ \t]*/)?.[0].length ?? 0;
++					if (m < minIndent) {
++						minIndent = m;
++					}
++				}
++			}
++			const stripCols = minIndent !== Infinity && minIndent > 4 ? minIndent - 2 : 0;
++
++			const hunkNewSide: Array<{ el: HTMLElement; text: string }> = [];
++			const hunkOldSide: Array<{ el: HTMLElement | undefined; text: string }> = [];
++
++			for (const l of h.lines) {
++				if (this.firstChangeIndex === -1 && l.t !== 'ctx') {
++					this.firstChangeIndex = totalLines;
++				}
++				totalLines++;
++				const row = append(this.bodyEl, $('.covexcode-diff-row'));
++				if (l.t === 'add') {
++					row.classList.add('row-added');
++				} else if (l.t === 'del') {
++					row.classList.add('row-removed');
++				} else {
++					row.classList.add('row-context');
++				}
++
++				// Gutter
++				const gutter = append(row, $('.covexcode-diff-gutter'));
++				gutter.textContent = l.t === 'del' ? '' : String(lineNo);
++				if (l.t !== 'del') {
++					lineNo++;
++				}
++
++				// Sign column
++				const sign = append(row, $('.covexcode-diff-sign'));
++				sign.textContent = l.t === 'add' ? '+' : (l.t === 'del' ? '-' : ' ');
++
++				// Render plain text synchronously for zero-jank layout, then refine with multi-line hunk tokenization
++				const textContainer = append(row, $('.covexcode-diff-text'));
++				const displayText = stripCols > 0 && l.text.length >= stripCols
++					? l.text.slice(stripCols)
++					: l.text;
++				textContainer.textContent = displayText || ' ';
++				if (l.t === 'del') {
++					hunkOldSide.push({ el: textContainer, text: displayText });
++				} else {
++					hunkNewSide.push({ el: textContainer, text: displayText });
++					if (l.t === 'ctx') {
++						// Include context lines when tokenizing deletions so multi-line states carry over
++						hunkOldSide.push({ el: undefined, text: displayText });
++					}
++				}
++			}
++			pendingHunks.push({ newSide: hunkNewSide, oldSide: hunkOldSide });
++		}
++
++		// Reveal fade mask only if content exceeds 4 lines
++		const needsTruncation = totalLines > 4;
++		this.fadeMaskEl.classList.toggle('truncated', needsTruncation);
++		this.fadeMaskEl.classList.toggle('not-truncated', !needsTruncation);
++		if (!this.isExpanded) {
++			const targetTop = this.collapsedScrollTop();
++			this.bodyEl.scrollTop = targetTop;
++			if (targetTop > 0) {
++				requestAnimationFrame(() => {
++					if (!this.isExpanded) {
++						this.bodyEl.scrollTop = this.collapsedScrollTop();
++					}
++				});
++			}
++		}
++
++		const tokenizeGroup = async (entries: Array<{ el: HTMLElement | undefined; text: string }>) => {
++			if (entries.length === 0) {
++				return;
++			}
++			try {
++				const tokenizedHtml = await tokenizeToString(this.languageService, entries.map(e => e.text).join('\n'), langId);
++				if (gen !== this.renderBodyGeneration) {
++					return;
++				}
++				const inner = tokenizedHtml
++					.replace(/^<div class="monaco-tokenized-source">/, '')
++					.replace(/<\/div>$/, '');
++				const lineHtmls = inner.split('<br/>');
++				for (let i = 0; i < entries.length; i++) {
++					const target = entries[i].el;
++					if (!target) {
++						continue;
++					}
++					const lineHtml = lineHtmls[i] ?? '';
++					safeSetInnerHtml(target, `<div class="monaco-tokenized-source">${lineHtml || '&#160;'}</div>`, {
++						allowedTags: { augment: ['div', 'span'] },
++						allowedAttributes: { augment: ['class'] },
++					});
++				}
++			} catch {
++				// Keep synchronous plain text fallback on tokenizer error
++			}
++		};
++
++		if (pendingHunks.length > 0) {
++			await Promise.all(pendingHunks.flatMap(h => [
++				tokenizeGroup(h.newSide),
++				h.oldSide.some(e => e.el !== undefined) ? tokenizeGroup(h.oldSide) : Promise.resolve(),
++			]));
++		}
++	}
++
++	private renderFooter(): void {
++		this.footerEl.replaceChildren();
++		// When no approval is needed, the card has no footer at all
++		if (this.currentData.status === 'awaiting-permission' && this.currentData.permission) {
++			this.footerEl.classList.remove('collapsed');
++			this.footerEl.classList.add('visible');
++
++			const allowBtn = document.createElement('button');
++			allowBtn.type = 'button';
++			allowBtn.className = 'covexcode-permission-btn allow';
++			allowBtn.textContent = localize('allow', "Allow");
++			allowBtn.setAttribute('aria-label', localize('allowFileEdit', "Allow file changes to {0}", this.currentData.path));
++			this.footerEl.appendChild(allowBtn);
++
++			const commandUriAllow = URI.parse(`command:covexcode.permission.respond?${encodeURIComponent(JSON.stringify([this.currentData.permission.requestId, 'allow']))}`);
++			this._register(addDisposableListener(allowBtn, 'click', () => {
++				this.collapseFooter();
++				void this.openerService.open(commandUriAllow, { allowCommands: true });
++			}));
++
++			const rejectBtn = document.createElement('button');
++			rejectBtn.type = 'button';
++			rejectBtn.className = 'covexcode-permission-btn reject';
++			rejectBtn.textContent = localize('reject', "Reject");
++			rejectBtn.setAttribute('aria-label', localize('rejectFileEdit', "Reject file changes to {0}", this.currentData.path));
++			this.footerEl.appendChild(rejectBtn);
++
++			const commandUriReject = URI.parse(`command:covexcode.permission.respond?${encodeURIComponent(JSON.stringify([this.currentData.permission.requestId, 'reject']))}`);
++			this._register(addDisposableListener(rejectBtn, 'click', () => {
++				this.collapseFooter();
++				void this.openerService.open(commandUriReject, { allowCommands: true });
++			}));
++		} else {
++			this.footerEl.classList.remove('visible');
++			this.footerEl.classList.add('collapsed');
++		}
++	}
++
++	private collapseFooter(): void {
++		this.footerEl.classList.remove('visible');
++		this.footerEl.classList.add('collapsed');
++		this.collapseTimer.cancel();
++		this.collapseTimer.setIfNotSet(() => {
++			if (this.footerEl.classList.contains('collapsed')) {
++				this.footerEl.replaceChildren();
++			}
++		}, 180);
++	}
++
++	hasSameContent(other: IChatRendererContent, _followingContent: IChatRendererContent[], _element: ChatTreeItem): boolean {
++		return (other.kind === 'toolInvocation' || other.kind === 'toolInvocationSerialized') && (other as { toolCallId?: string }).toolCallId === this.currentData.toolCallId;
++	}
++}
+diff --git a/src/vs/workbench/contrib/chat/browser/widget/chatContentParts/toolInvocationParts/chatToolInvocationPart.ts b/src/vs/workbench/contrib/chat/browser/widget/chatContentParts/toolInvocationParts/chatToolInvocationPart.ts
+index fdee7a0b..d068198b 100644
+--- a/src/vs/workbench/contrib/chat/browser/widget/chatContentParts/toolInvocationParts/chatToolInvocationPart.ts
++++ b/src/vs/workbench/contrib/chat/browser/widget/chatContentParts/toolInvocationParts/chatToolInvocationPart.ts
+@@ -29,6 +29,7 @@ import { ChatTerminalToolConfirmationSubPart } from './chatTerminalToolConfirmat
+ import { ChatTerminalToolProgressPart } from './chatTerminalToolProgressPart.js';
+ import { ToolConfirmationSubPart } from './chatToolConfirmationSubPart.js';
+ import { BaseChatToolInvocationSubPart } from './chatToolInvocationSubPart.js';
++import { ChatDiffCardPart, DiffCardData } from './chatDiffCardPart.js';
+ import { ChatToolOutputSubPart } from './chatToolOutputPart.js';
+ import { ChatToolPostExecuteConfirmationPart } from './chatToolPostExecuteConfirmationPart.js';
+ import { ChatToolProgressSubPart } from './chatToolProgressPart.js';
+@@ -94,13 +95,20 @@ export class ChatToolInvocationPart extends Disposable implements IChatContentPa
+ 
+ 		let appData: IObservable<IMcpAppRenderData | undefined> = constObservable(undefined);
+ 		if (toolInvocation.kind === 'toolInvocation') {
+-			const initialState = toolInvocation.state.get().type;
+-			const initialDataKind = toolInvocation.toolSpecificDataKind.get();
++			let renderedState = toolInvocation.state.get().type;
++			let renderedDataKind = toolInvocation.toolSpecificDataKind.get();
+ 			this._register(autorun(reader => {
+-				const stateChanged = toolInvocation.state.read(reader).type !== initialState;
+-				const dataKindChanged = toolInvocation.toolSpecificDataKind.read(reader) !== initialDataKind;
++				const currentState = toolInvocation.state.read(reader).type;
++				const currentDataKind = toolInvocation.toolSpecificDataKind.read(reader);
++				const stateChanged = currentState !== renderedState;
++				const dataKindChanged = currentDataKind !== renderedDataKind;
+ 				if (stateChanged || dataKindChanged) {
++					renderedState = currentState;
++					renderedDataKind = currentDataKind;
+ 					render();
++				} else if (this.subPart instanceof ChatDiffCardPart && (toolInvocation.toolSpecificData as any)?.kind === 'diffCard') {
++					const diffData = (toolInvocation.toolSpecificData as unknown as { kind: 'diffCard'; data: DiffCardData }).data;
++					this.subPart.update(diffData);
+ 				}
+ 			}));
+ 
+@@ -194,6 +202,8 @@ export class ChatToolInvocationPart extends Disposable implements IChatContentPa
+ 					return this.instantiationService.createInstance(ChatTerminalToolConfirmationSubPart, this.toolInvocation, this.toolInvocation.toolSpecificData, this.context, this.renderer, this.editorPool, this.currentWidthDelegate, this.codeBlockStartIndex);
+ 				} else if (this.toolInvocation.toolSpecificData?.kind === 'modifiedFilesConfirmation') {
+ 					return this.instantiationService.createInstance(ChatModifiedFilesConfirmationSubPart, this.toolInvocation, this.context, this.listPool);
++				} else if ((this.toolInvocation.toolSpecificData as any)?.kind === 'diffCard') {
++					return this.instantiationService.createInstance(ChatDiffCardPart, this.toolInvocation, ((this.toolInvocation.toolSpecificData as unknown as { kind: 'diffCard'; data: DiffCardData }).data), this.context);
+ 				} else if (this.toolInvocation.toolSpecificData?.kind === 'agentFeedbackReviewConfirmation') {
+ 					return this.instantiationService.createInstance(ChatAgentFeedbackReviewConfirmationSubPart, this.toolInvocation, this.context);
+ 				} else {
+@@ -205,6 +215,10 @@ export class ChatToolInvocationPart extends Disposable implements IChatContentPa
+ 			}
+ 		}
+ 
++		if ((this.toolInvocation.toolSpecificData as any)?.kind === 'diffCard') {
++			return this.instantiationService.createInstance(ChatDiffCardPart, this.toolInvocation, ((this.toolInvocation.toolSpecificData as unknown as { kind: 'diffCard'; data: DiffCardData }).data), this.context);
++		}
++
+ 		if (this.toolInvocation.toolSpecificData?.kind === 'terminal') {
+ 			return this.instantiationService.createInstance(ChatTerminalToolProgressPart, this.toolInvocation, this.toolInvocation.toolSpecificData, this.context, this.renderer, this.editorPool, this.currentWidthDelegate, this.codeBlockStartIndex);
+ 		}
+diff --git a/src/vs/workbench/contrib/chat/browser/widget/media/chat.css b/src/vs/workbench/contrib/chat/browser/widget/media/chat.css
+--- a/src/vs/workbench/contrib/chat/browser/widget/media/chat.css
++++ b/src/vs/workbench/contrib/chat/browser/widget/media/chat.css
+@@ -5288,3 +5288,340 @@
+ 	font-weight: 600;
+ 	color: var(--vscode-descriptionForeground);
+ }
++
++
++/* covexcode: in-chat diff card */
++@keyframes covexDiffCardEnter {
++	from {
++		opacity: 0;
++		transform: translateY(4px);
++	}
++	to {
++		opacity: 1;
++		transform: translateY(0);
++	}
++}
++
++.interactive-session .covexcode-chat-diff-card {
++	--covex-diff-card-bg: #181a1b;
++	--covex-diff-header-bg: #1b1c1d;
++	--covex-diff-card-border: rgba(255, 255, 255, 0.08);
++	--covex-diff-added-bg: #1e2d22;
++	--covex-diff-added-stripe: #68b07b;
++	--covex-diff-removed-bg: rgba(224, 92, 92, 0.12);
++	--covex-diff-removed-stripe: #d17474;
++	--covex-diff-fade-to: rgba(24, 26, 27, 0.78);
++
++	position: relative;
++	width: 100%;
++	background-color: var(--covex-diff-card-bg);
++	border: 1px solid var(--covex-diff-card-border);
++	border-radius: 8px;
++	margin: 8px 0;
++	overflow: hidden;
++	font-family: var(--vscode-editor-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
++	box-sizing: border-box;
++	animation: covexDiffCardEnter 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
++	transition: border-color 0.15s ease;
++}
++
++.interactive-session .covexcode-chat-diff-card:hover {
++	border-color: rgba(130, 170, 255, 0.18);
++}
++
++.monaco-workbench.vs .interactive-session .covexcode-chat-diff-card {
++	--covex-diff-card-bg: var(--vscode-editor-background, #ffffff);
++	--covex-diff-header-bg: var(--vscode-editorWidget-background, #f6f8fa);
++	--covex-diff-card-border: var(--vscode-widget-border, rgba(0, 0, 0, 0.12));
++	--covex-diff-added-bg: var(--vscode-diffEditor-insertedLineBackground, rgba(34, 197, 94, 0.14));
++	--covex-diff-added-stripe: var(--vscode-gitDecoration-addedResourceForeground, #16a34a);
++	--covex-diff-removed-bg: var(--vscode-diffEditor-removedLineBackground, rgba(239, 68, 68, 0.12));
++	--covex-diff-removed-stripe: var(--vscode-gitDecoration-deletedResourceForeground, #dc2626);
++	--covex-diff-fade-to: rgba(255, 255, 255, 0.85);
++}
++
++.monaco-workbench.vs .interactive-session .covexcode-diff-text {
++	color: var(--vscode-foreground);
++}
++
++.monaco-workbench.vs .interactive-session .covexcode-diff-card-filename {
++	color: var(--vscode-foreground);
++}
++
++.interactive-session .covexcode-diff-card-header {
++	display: flex;
++	align-items: center;
++	gap: 6px;
++	height: 29px;
++	padding: 0 8px 0 10px;
++	cursor: pointer;
++	user-select: none;
++	background-color: var(--covex-diff-header-bg);
++	border-bottom: 1px solid rgba(255, 255, 255, 0.045);
++}
++
++.interactive-session .covexcode-diff-card-glyph {
++	font-size: 11px;
++	font-weight: 600;
++	min-width: 14px;
++	text-align: center;
++	color: #8e96a0;
++	padding: 0;
++	background: transparent;
++	line-height: 1;
++	flex-shrink: 0;
++}
++
++.interactive-session .covexcode-diff-card-glyph[data-ext-kind="css"],
++.interactive-session .covexcode-diff-card-glyph[data-ext-kind="ts"],
++.interactive-session .covexcode-diff-card-glyph[data-ext-kind="doc"] {
++	color: #6ba4d9;
++}
++
++.interactive-session .covexcode-diff-card-glyph[data-ext-kind="js"],
++.interactive-session .covexcode-diff-card-glyph[data-ext-kind="json"] {
++	color: #d4b158;
++	font-size: 9.5px;
++	letter-spacing: -0.02em;
++}
++
++.interactive-session .covexcode-diff-card-glyph[data-ext-kind="react"] {
++	color: #68b5d4;
++	font-size: 9px;
++	letter-spacing: -0.03em;
++}
++
++.interactive-session .covexcode-diff-card-glyph[data-ext-kind="markup"] {
++	color: #9ba3ab;
++	font-size: 10px;
++}
++
++.interactive-session .covexcode-diff-card-filename {
++	font-size: 12px;
++	font-weight: 400;
++	color: rgba(226, 232, 236, 0.88);
++	margin-right: 4px;
++}
++
++.interactive-session .covexcode-diff-stat {
++	font-size: 11px;
++	font-weight: 500;
++	line-height: 1;
++}
++
++.interactive-session .covexcode-diff-stat.added {
++	color: var(--covex-diff-added-stripe);
++}
++
++.interactive-session .covexcode-diff-stat.removed {
++	color: var(--covex-diff-removed-stripe);
++}
++
++.interactive-session .covexcode-diff-card-streaming {
++	margin-left: auto;
++	font-size: 12px;
++	color: var(--vscode-descriptionForeground);
++}
++
++.interactive-session .covexcode-diff-card-toggle-btn {
++	margin-left: auto;
++	display: inline-flex;
++	align-items: center;
++	justify-content: center;
++	width: 22px;
++	height: 22px;
++	padding: 0;
++	border: none;
++	border-radius: 4px;
++	background: transparent;
++	color: var(--vscode-descriptionForeground);
++	cursor: pointer;
++	font-size: 14px;
++	line-height: 1;
++	flex-shrink: 0;
++}
++
++.interactive-session .covexcode-diff-card-toggle-btn:hover {
++	color: var(--vscode-foreground);
++	background-color: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.08));
++}
++
++.interactive-session .covexcode-diff-card-toggle-btn:focus-visible {
++	outline: 1px solid var(--vscode-focusBorder);
++	outline-offset: 1px;
++}
++
++.interactive-session .covexcode-diff-card-body {
++	font-family: var(--vscode-editor-font-family, monospace);
++	font-size: 12px;
++	max-height: 80px; /* 4 rows collapsed cap */
++	overflow: hidden;
++	transition: max-height 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
++}
++
++.interactive-session .covexcode-chat-diff-card.expanded .covexcode-diff-card-body {
++	max-height: 440px;
++	overflow: auto;
++	overscroll-behavior: contain;
++}
++
++.interactive-session .covexcode-diff-row {
++	display: flex;
++	align-items: center;
++	height: 20px;
++	line-height: 20px;
++	width: 100%;
++	min-width: max-content;
++	position: relative;
++}
++
++.interactive-session .covexcode-diff-row.row-added {
++	background-color: var(--covex-diff-added-bg);
++}
++
++.interactive-session .covexcode-diff-row.row-removed {
++	background-color: var(--covex-diff-removed-bg);
++}
++
++.interactive-session .covexcode-diff-row.row-context {
++	opacity: 0.78;
++}
++
++.interactive-session .covexcode-diff-gutter {
++	width: 34px;
++	text-align: right;
++	padding-left: 6px;
++	padding-right: 8px;
++	font-size: 11px;
++	color: rgba(160, 178, 190, 0.45);
++	user-select: none;
++	flex-shrink: 0;
++}
++
++.interactive-session .covexcode-diff-sign {
++	width: 14px;
++	text-align: center;
++	user-select: none;
++	flex-shrink: 0;
++	font-weight: 500;
++}
++
++.interactive-session .row-added .covexcode-diff-sign {
++	color: rgba(154, 206, 168, 0.58);
++}
++
++.interactive-session .row-removed .covexcode-diff-sign {
++	color: rgba(226, 130, 130, 0.65);
++}
++
++.interactive-session .covexcode-diff-text {
++	flex: 1;
++	min-width: 0;
++	white-space: pre;
++	overflow: hidden;
++	text-overflow: clip;
++	color: #d7e3dc;
++	tab-size: 2;
++}
++
++.interactive-session .covexcode-chat-diff-card.expanded .covexcode-diff-text {
++	overflow: visible;
++}
++
++.interactive-session .covexcode-diff-text .monaco-tokenized-source {
++	background: transparent !important;
++	display: inline !important;
++	white-space: pre !important;
++	word-break: normal !important;
++	overflow-wrap: normal !important;
++	padding: 0 !important;
++	margin: 0 !important;
++	border: none !important;
++	border-radius: 0 !important;
++}
++
++/* Soften warm brown comments to calm sage-gray inside dark diff cards */
++.monaco-workbench.vs-dark .interactive-session .covexcode-diff-text .mtki {
++	color: #82988a !important;
++}
++
++.interactive-session .covexcode-diff-card-fade {
++	position: absolute;
++	bottom: 0;
++	left: 0;
++	right: 0;
++	height: 20px;
++	background: linear-gradient(to bottom, transparent, var(--covex-diff-fade-to) 95%);
++	pointer-events: none;
++}
++
++.interactive-session .covexcode-diff-card-fade.not-truncated {
++	display: none;
++}
++
++.interactive-session .covexcode-chat-diff-card.expanded .covexcode-diff-card-fade {
++	display: none !important;
++}
++
++.interactive-session .covexcode-diff-card-footer {
++	display: none;
++	align-items: center;
++	gap: 8px;
++	padding: 8px 10px;
++	box-sizing: border-box;
++	border-top: 1px solid var(--covex-diff-card-border);
++	background-color: var(--covex-diff-card-bg);
++	opacity: 1;
++	overflow: hidden;
++	transition: height 0.18s cubic-bezier(0.4, 0, 0.2, 1), max-height 0.18s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.15s ease, padding 0.18s ease;
++}
++
++.interactive-session .covexcode-diff-card-footer.visible {
++	display: flex;
++}
++
++.interactive-session .covexcode-diff-card-footer.collapsed {
++	display: none;
++	height: 0;
++	max-height: 0;
++	opacity: 0;
++	padding-top: 0;
++	padding-bottom: 0;
++	border-top-color: transparent;
++	pointer-events: none;
++}
++
++@media (prefers-reduced-motion: reduce) {
++	.interactive-session .covexcode-diff-card-footer {
++		transition: none;
++	}
++}
++
++.interactive-session .covexcode-diff-card-footer button.covexcode-permission-btn,
++.interactive-session .covexcode-diff-card-footer a.covexcode-permission-btn {
++	display: inline-flex;
++	align-items: center;
++	justify-content: center;
++	padding: 3px 12px;
++	font-size: 11px;
++	font-weight: 500;
++	font-family: inherit;
++	border-radius: 4px;
++	cursor: pointer;
++	text-decoration: none;
++	color: var(--vscode-foreground);
++	border: 1px solid var(--vscode-widget-border, #2B2B2B);
++	background: transparent;
++	transition: background-color 0.1s ease, border-color 0.1s ease;
++}
++
++.interactive-session .covexcode-diff-card-footer button.covexcode-permission-btn:hover,
++.interactive-session .covexcode-diff-card-footer a.covexcode-permission-btn:hover {
++	background-color: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.08));
++	border-color: var(--vscode-focusBorder, #0078D4);
++}
++
++.interactive-session .covexcode-diff-card-footer button.covexcode-permission-btn:focus-visible {
++	outline: 1px solid var(--vscode-focusBorder);
++	outline-offset: 1px;
++}
+diff --git a/src/vs/workbench/contrib/chat/browser/widget/chatListRenderer.ts b/src/vs/workbench/contrib/chat/browser/widget/chatListRenderer.ts
+index f90f3a93..3d9fd788 100644
+--- a/src/vs/workbench/contrib/chat/browser/widget/chatListRenderer.ts
++++ b/src/vs/workbench/contrib/chat/browser/widget/chatListRenderer.ts
+@@ -2043,6 +2051,11 @@ export class ChatListItemRenderer extends Disposable implements ITreeRenderer<Ch
+ 			return false;
+ 		}
+ 
++		// Don't pin diffCard tools - they render inline as diff cards outside thinking collapse
++		if ((part.kind === 'toolInvocation' || part.kind === 'toolInvocationSerialized') && (part.toolSpecificData as { kind?: string } | undefined)?.kind === 'diffCard') {
++			return false;
++		}
++
+ 		// only pin terminal tools based on settings
+ 		const isTerminalTool = (part.kind === 'toolInvocation' || part.kind === 'toolInvocationSerialized') && part.toolSpecificData?.kind === 'terminal';
+ 		const isContributedTerminalToolInvocation = element
+@@ -2757,6 +2770,11 @@ export class ChatListItemRenderer extends Disposable implements ITreeRenderer<Ch
+ 			return;
+ 		}
+ 
++		if ((toolInvocation.toolSpecificData as { kind?: string } | undefined)?.kind === 'diffCard') {
++			moveConfirmationWidgetOutOfThinking();
++			return;
++		}
++
+ 		if (!isWorkingState(currentState.type)) {
+ 			return;
+ 		}
+@@ -2764,6 +2782,16 @@ export class ChatListItemRenderer extends Disposable implements ITreeRenderer<Ch
+ 		let didRemoveConfirmationWidget = false;
+ 		const disposable = autorun(reader => {
+ 			const state = toolInvocation.state.read(reader);
++			const dataKind = toolInvocation.toolSpecificDataKind.read(reader);
++			if (dataKind === 'diffCard') {
++				if (didRemoveConfirmationWidget) {
++					return;
++				}
++				didRemoveConfirmationWidget = true;
++				disposable.dispose();
++				moveConfirmationWidgetOutOfThinking();
++				return;
++			}
+ 			if (state.type === IChatToolInvocation.StateKind.WaitingForConfirmation || state.type === IChatToolInvocation.StateKind.WaitingForPostApproval) {
+ 				if (didRemoveConfirmationWidget) {
+ 					return;
+diff --git a/src/vs/workbench/contrib/chat/common/model/chatProgressTypes/chatToolInvocation.ts b/src/vs/workbench/contrib/chat/common/model/chatProgressTypes/chatToolInvocation.ts
+index ca695c7f..e97769f4 100644
+--- a/src/vs/workbench/contrib/chat/common/model/chatProgressTypes/chatToolInvocation.ts
++++ b/src/vs/workbench/contrib/chat/common/model/chatProgressTypes/chatToolInvocation.ts
+@@ -47,6 +47,9 @@ export class ChatToolInvocation implements IChatToolInvocation {
+ 	public set toolSpecificData(value: typeof this._toolSpecificData) {
+ 		this._toolSpecificData = value;
+ 		this._toolSpecificDataKind.set(value?.kind, undefined);
++		if (this._state && (value as { kind?: string } | undefined)?.kind === 'diffCard') {
++			this.notifyToolSpecificDataChanged();
++		}
+ 	}
+ 
+ 	private readonly _progress = observableValue<{ message?: string | IMarkdownString; progress: number | undefined }>(this, { progress: 0 });
