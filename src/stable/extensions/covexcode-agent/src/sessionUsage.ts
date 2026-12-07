@@ -168,6 +168,49 @@ export function sessionUsageMeter(totalTokens: number, costPerMillionTokens?: nu
 }
 
 /**
+ * Facts for the `/usage` readout. Tokens and cost are session-scoped; the
+ * context pair comes from the latest `usage_update`.
+ */
+export interface UsageFacts {
+	readonly totalTokens: number;
+	readonly costPerMillionTokens?: number;
+	readonly contextUsed: number;
+	readonly contextLimit: number;
+}
+
+/** The `/usage` chat readout: spend, context occupancy, and the rate used. */
+export function usageMarkdown(facts: UsageFacts): string {
+	const lines = ['**Session usage**', ''];
+	if (facts.totalTokens > 0) {
+		let spent = `- **Spent:** ${groupDigits(facts.totalTokens)} tokens`;
+		if (facts.costPerMillionTokens !== undefined) {
+			const cost = (facts.totalTokens * facts.costPerMillionTokens) / 1_000_000;
+			spent += ` · ~${formatDollars(cost)}`;
+		}
+		lines.push(spent);
+	} else {
+		lines.push('- **Spent:** no usage recorded yet');
+	}
+	if (facts.contextUsed > 0 && facts.contextLimit > 0) {
+		const percent = Math.min(100, Math.round((facts.contextUsed / facts.contextLimit) * 100));
+		const left = Math.max(0, facts.contextLimit - facts.contextUsed);
+		lines.push(
+			`- **Context:** ${groupDigits(facts.contextUsed)} / ${groupDigits(facts.contextLimit)} tokens (${percent}% full · ${groupDigits(left)} left)`,
+		);
+	} else if (facts.contextUsed > 0) {
+		lines.push(`- **Context:** ${groupDigits(facts.contextUsed)} tokens (limit not reported)`);
+	} else {
+		lines.push('- **Context:** empty');
+	}
+	if (facts.costPerMillionTokens !== undefined) {
+		lines.push(
+			`- **Rate:** ${formatDollars(facts.costPerMillionTokens)} per 1M tokens (estimate; provider billing is authoritative)`,
+		);
+	}
+	return lines.join('\n');
+}
+
+/**
  * A USD estimate rendered at a precision honest to its magnitude.
  */
 function formatDollars(usd: number): string {
