@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createSessionUsage, formatCompact, sessionUsageFootnote, sessionUsageMeter } from './sessionUsage';
+import { createSessionUsage, formatCompact, sessionUsageFootnote, sessionUsageMeter, usageMarkdown } from './sessionUsage';
 import type { SessionUpdate } from './acpClient';
 
 function usageUpdate(used: unknown, size?: unknown, prompt_tokens?: unknown): SessionUpdate {
@@ -121,4 +121,30 @@ test('formatCompact formats numbers cleanly', () => {
 	assert.equal(formatCompact(120_500), '121k');
 	assert.equal(formatCompact(1_500_000), '1.5M');
 	assert.equal(formatCompact(900), '900');
+});
+
+test('usageMarkdown reports spend, context, and rate', () => {
+	const markdown = usageMarkdown({
+		totalTokens: 12_345,
+		costPerMillionTokens: 0.35,
+		contextUsed: 45_000,
+		contextLimit: 128_000,
+	});
+	assert.match(markdown, /\*\*Spent:\*\* 12,345 tokens · ~\$0\.004321/);
+	assert.match(markdown, /\*\*Context:\*\* 45,000 \/ 128,000 tokens \(35% full · 83,000 left\)/);
+	assert.match(markdown, /\*\*Rate:\*\* \$0\.35 per 1M tokens/);
+});
+
+test('usageMarkdown has an honest empty state', () => {
+	const markdown = usageMarkdown({ totalTokens: 0, contextUsed: 0, contextLimit: 0 });
+	assert.match(markdown, /no usage recorded yet/);
+	assert.match(markdown, /Context:\*\* empty/);
+	assert.doesNotMatch(markdown, /Rate:/);
+});
+
+test('usageMarkdown omits the rate when no cost estimate is configured', () => {
+	const markdown = usageMarkdown({ totalTokens: 900, contextUsed: 900, contextLimit: 0 });
+	assert.match(markdown, /\*\*Spent:\*\* 900 tokens/);
+	assert.match(markdown, /limit not reported/);
+	assert.doesNotMatch(markdown, /\$/);
 });

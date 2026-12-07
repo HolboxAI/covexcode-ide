@@ -110,7 +110,7 @@ import { agentSupportsMcp, loadMcpConfig, mcpServersForSession } from './mcpLoad
 import { referenceContextSection } from './referenceContent';
 import { describeError, describeStartupFailure, AcpUnsupportedError } from './startupFailure';
 import { createTurnUsage, TurnUsage } from './turnUsage';
-import { createSessionUsage, sessionUsageFootnote, SessionUsage } from './sessionUsage';
+import { createSessionUsage, sessionUsageFootnote, SessionUsage, usageMarkdown } from './sessionUsage';
 import { stopReasonNote } from './stopReason';
 import {
 	approvalEnvValue,
@@ -1219,6 +1219,15 @@ export function activate(context: vscode.ExtensionContext): void {
 		}
 	}
 
+	function usageReadoutMarkdown(): string {
+		return usageMarkdown({
+			totalTokens: sessionUsage.total(),
+			costPerMillionTokens: sessionCostRate(),
+			contextUsed: sessionUsage.contextUsed(),
+			contextLimit: sessionUsage.contextLimit(),
+		});
+	}
+
 	async function requestFolderTrust(): Promise<void> {
 		const requestTrust = (vscode.workspace as { requestWorkspaceTrust?: (options?: { message?: string }) => Thenable<boolean | undefined> }).requestWorkspaceTrust;
 		if (typeof requestTrust === 'function') {
@@ -1469,6 +1478,10 @@ export function activate(context: vscode.ExtensionContext): void {
 		}
 		if (request.command === 'event') {
 			stream.markdown(await eventCommand(request.prompt));
+			return;
+		}
+		if (request.command === 'usage') {
+			stream.markdown(usageReadoutMarkdown());
 			return;
 		}
 		if (request.command === 'mode') {
