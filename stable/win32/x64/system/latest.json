@@ -1,9 +1,9 @@
 {
-  "url": "https://github.com/HolboxAI/covexcode-ide/releases/download/1.126.3.536/CovexcodeSetup-x64-1.126.3.536.exe",
-  "name": "1.126.3.536",
-  "version": "61f1e3187dcc3ebef529df5e81c2342a7dae1c1a",
-  "productVersion": "1.126.3.536",
-  "hash": "3caef8904938050135c5aa299243f9deb25eb363",
-  "timestamp": "1796393210256",
-  "sha256hash": "7d02692ebbe35d2cd488ed878da352c8f433927fc526a93f745a5f02fa451943"
+  "url": "https://github.com/HolboxAI/covexcode-ide/releases/download/1.126.3.538/CovexcodeSetup-x64-1.126.3.538.exe",
+  "name": "1.126.3.538",
+  "version": "b024a5d702db1936c73f5a688520a533c53eac68",
+  "productVersion": "1.126.3.538",
+  "hash": "bd678d1da1eb58d8c4ac920a8dd19e64e66919fd",
+  "timestamp": "1796645143134",
+  "sha256hash": "c72058ab0b8389a869e822851fafc4bc530b6ac71ad836226be75eb3f04619aa"
 }
