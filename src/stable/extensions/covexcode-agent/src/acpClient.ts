@@ -692,6 +692,16 @@ export class AcpClient extends EventEmitter {
 	}
 
 	/**
+	 * `session/compact` -- summarize the conversation and replace the history
+	 * with that summary. Deferred on covexcode's side like `prompt`, because it
+	 * needs an endpoint round trip; the boolean says whether the history was
+	 * actually replaced (false for nothing to compact or an empty summary).
+	 */
+	async compact(sessionId: string): Promise<{ replaced: boolean }> {
+		return (await this.request('session/compact', { sessionId })) as { replaced: boolean };
+	}
+
+	/**
 	 * `session/list_changes` -- reads the rollback journal without spending
 	 * anything, so the UI can offer a per-file/per-turn picker before it
 	 * commits to an undo. Synchronous like `rollback` (local journal read).
