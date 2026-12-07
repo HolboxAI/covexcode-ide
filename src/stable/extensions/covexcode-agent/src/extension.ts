@@ -1471,6 +1471,24 @@ export function activate(context: vscode.ExtensionContext): void {
 			stream.markdown(await eventCommand(request.prompt));
 			return;
 		}
+		if (request.command === 'compact') {
+			const activeClient = client;
+			const activeSessionId = sessionId;
+			if (!activeClient || !activeSessionId) {
+				stream.markdown('**Nothing to compact**\n\nStart a conversation first.');
+				return;
+			}
+			stream.markdown('**Compacting the conversation…**');
+			try {
+				const { replaced } = await activeClient.compact(activeSessionId);
+				stream.markdown(replaced
+					? '\n\n**Conversation compacted.** The earlier messages were replaced by a summary.'
+					: '\n\n**Nothing was compacted.** There is nothing to compact, or the summary request returned empty.');
+			} catch (e) {
+				stream.markdown(`\n\n**Compaction failed**\n\n${e instanceof Error ? e.message : String(e)}`);
+			}
+			return;
+		}
 		if (request.command === 'mode') {
 			const next = await togglePermissionMode();
 			stream.markdown(permissionModeMarkdown(next));
